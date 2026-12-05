@@ -1,0 +1,127 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { acceptsChallenge, boundedMultipart, isGuestServiceOwner, maxBodyBytes, parseGuestListing } from "../supabase/functions/guest-listing/intake.ts";
+import { guestIntake, InvalidGuestPhoto } from "../supabase/functions/guest-listing/handler.ts";
+
+const origin = "https://mmcauto.bg";
+const receipt = () => ({ success: true, challenge_ts: new Date().toISOString(), hostname: "mmcauto.bg", action: "guest_listing" });
+const ownerId = "00000000-0000-4000-8000-000000000001";
+const input = { make: " Toyota ", model: "Corolla", year: 2020, mileage: 0, price: 18000, city: "Бургас",
+  details: "", fuel: "Хибрид", gearbox: "Автоматична", body: "Седан", co2: null, emissionClass: "Euro 6",
+  contactPhone: "087 123 4567", publicPhoneConsent: true };
+const photo = () => new File([new Uint8Array([0xff, 0xd8, 0xff])], "test.jpg", { type: "image/jpeg" });
+function request(data = input, files = [], opts = {}) {
+  const form = new FormData();
+  form.set("listing", JSON.stringify(data));
+  for (const file of files) form.append("photo", file);
+  const headers = { origin, "x-turnstile-token": "fixture-token", ...opts.headers };
+  return new Request("https://example.test/functions/v1/guest-listing", { method: "POST", body: form, ...opts, headers });
+}
+function fixture(changes = {}) {
+  const calls = [];
+  const backend = {
+    ownerId,
+    async verify(token) { calls.push(["verify", token]); return receipt(); },
+    async validateOwner() { calls.push(["owner"]); return true; },
+    async claimQuota(phone) { calls.push(["quota", phone]); return true; },
+    async writePhoto(path, file) { calls.push(["photo", path, file]); },
+    async removePhotos(paths) { calls.push(["remove", paths]); },
+    async insertPending(row) { calls.push(["insert", row]); },
+    ...changes,
+  };
+  return { calls, handler: guestIntake(() => backend) };
+}
+
+test("guest validation accepts zero mileage and Bulgarian phone normalization, and maps emissions", () => {
+  const fields = parseGuestListing(input);
+  assert.equal(fields.make, "Toyota");
+  assert.equal(fields.mileage_km, 0);
+  assert.equal(fields.contact_phone, "+359871234567");
+  const ev = parseGuestListing({ ...input, fuel: "Електрически", emissionClass: "Euro 5", co2: 100 });
+  assert.equal(ev.emission_class, "Нулеви емисии");
+  assert.equal(ev.co2_g_km, 0);
+});
+
+test("rejects incomplete or unsupported values including missing explicit public phone consent", () => {
+  for (const change of [{ publicPhoneConsent: false }, { contactPhone: "" }, { contactPhone: "https://example.org" },
+    { mileage: -1 }, { price: 0 }, { year: "2020" }, { gearbox: "unknown" }, { co2: "0" },
+    { emissionClass: "Нулеви емисии" }, { make: " " }, { details: "x".repeat(5001) }]) {
+    assert.equal(parseGuestListing({ ...input, ...change }), null);
+  }
+  assert.equal(parseGuestListing(null), null);
+});
+
+test("guest challenge accepts only a fresh receipt for the exact authorized website and action", () => {
+  assert.equal(acceptsChallenge(receipt(), origin), true);
+  assert.equal(acceptsChallenge(receipt(), "https://www.mmcauto.bg"), false);
+  assert.equal(acceptsChallenge({ ...receipt(), action: "login" }, origin), false);
+  assert.equal(acceptsChallenge({ ...receipt(), success: false }, origin), false);
+  assert.equal(acceptsChallenge({ ...receipt(), challenge_ts: new Date(Date.now() - 301_000).toISOString() }, origin), false);
+});
+
+test("streamed body is bounded regardless of Content-Length", async () => {
+  const source = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(maxBodyBytes + 1)); controller.close(); } });
+  const result = await boundedMultipart(new Request("https://example.test", { method: "POST", duplex: "half", body: source,
+    headers: { "content-type": "multipart/form-data; boundary=a", "content-length": "10" } }));
+  assert.equal(result, null);
+});
+
+test("confirmed intake writes photos under the new ID and only inserts one pending listing", async () => {
+  const { handler, calls } = fixture();
+  const response = await handler(request({ ...input, status: "active", id: "unused", seller_id: "unused", photo_paths: ["unused"] }, [photo()]));
+  assert.equal(response.status, 201);
+  const { id, status } = await response.json();
+  assert.equal(status, "pending");
+  assert.equal(response.headers.get("access-control-allow-origin"), origin);
+  assert.deepEqual(calls.map(([name]) => name), ["verify", "owner", "quota", "photo", "insert"]);
+  const row = calls.at(-1)[1];
+  assert.equal(row.id, id);
+  assert.equal(row.seller_id, ownerId);
+  assert.equal(row.status, "pending");
+  assert.deepEqual(row.photo_paths, [calls.at(-2)[1]]);
+  assert.ok(calls.at(-2)[1].startsWith(`${ownerId}/${id}/`));
+});
+
+test("no photo or listing writes occur for disabled, untrusted, unverified, blocked, or invalid jobs", async () => {
+  assert.equal((await guestIntake(() => null)(request())).status, 503);
+  const blocked = fixture();
+  assert.equal((await blocked.handler(request(input, [], { headers: { origin: "https://untrusted.invalid" } }))).status, 403);
+  const badChallenge = fixture({ async verify() { return { success: false }; } });
+  assert.equal((await badChallenge.handler(request(input, [photo()]))).status, 400);
+  const fakePhoto = fixture();
+  assert.equal((await fakePhoto.handler(request(input, [new File(["x"], "x.txt", { type: "text/plain" })]))).status, 400);
+  const wrongOwner = fixture({ async validateOwner() { return false; } });
+  assert.equal((await wrongOwner.handler(request(input, [photo()]))).status, 503);
+  const quota = fixture({ async claimQuota() { return false; } });
+  assert.equal((await quota.handler(request(input, [photo()]))).status, 429);
+  for (const attempt of [blocked, badChallenge, fakePhoto, wrongOwner, quota]) {
+    assert.ok(!attempt.calls.some(([label]) => label === "photo" || label === "insert"));
+  }
+});
+
+test("photo rejection prevents insertion; uncertain insertion has a reference and does not delete attached photos", async () => {
+  const invalidPhoto = fixture({ async writePhoto() { throw new InvalidGuestPhoto(); } });
+  assert.equal((await invalidPhoto.handler(request(input, [photo()]))).status, 400);
+  assert.equal(invalidPhoto.calls.at(-1)[0], "remove");
+  const uncertain = fixture({ async insertPending() { throw new Error("transport timeout"); } });
+  const response = await uncertain.handler(request(input, [photo()]));
+  assert.equal(response.status, 502);
+  const result = await response.json();
+  assert.ok(result.id);
+  assert.ok(!("status" in result));
+  assert.ok(!uncertain.calls.some(([label]) => label === "remove"));
+});
+
+test("only the unconfirmed, long-banned service identity can own guest listings", () => {
+  const identity = { id: ownerId, role: "authenticated", email: "guest-listings@mmcauto.invalid", banned_until: "2036-12-01T00:00:00Z", app_metadata: {} };
+  const now = Date.parse("2026-12-05T00:00:00Z");
+  assert.equal(isGuestServiceOwner(identity, ownerId, now), true);
+  for (const change of [
+    { id: "another" }, { email: "seller@example.test" }, { banned_until: null },
+    { banned_until: "2026-12-04T00:00:00Z" }, { banned_until: "bad" }, { app_metadata: { role: "admin" } },
+    { role: "service_role" }, { is_anonymous: true }, { last_sign_in_at: new Date(now).toISOString() },
+    { confirmed_at: new Date(now).toISOString() }, { email_confirmed_at: new Date(now).toISOString() },
+    { phone_confirmed_at: new Date(now).toISOString() }, { phone: "+359871234567" }
+  ]) assert.equal(isGuestServiceOwner({ ...identity, ...change }, ownerId, now), false);
+  assert.equal(isGuestServiceOwner(null, ownerId, now), false);
+});

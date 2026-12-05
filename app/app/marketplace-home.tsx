@@ -7,6 +7,7 @@ import { estimateCar, type Exterior, type Valuation } from "../lib/valuation";
 import { cityCoordinates, distanceBetweenCitiesKm } from "../lib/locations";
 import { validateListing } from "../lib/listing-validation";
 import { preparePhoto } from "../lib/prepare-photo";
+import { GuestChallenge } from "./guest-challenge";
 
 type Car = {
   id: number | string;
@@ -169,6 +170,9 @@ function PriceGuide({ car, catalog, demo }: { car: Car; catalog: Car[]; demo: bo
 }
 
 const PUBLIC_ACCOUNTS = false;
+const guestSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+const guestSupabase = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const guestPublicKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export default function Home() {
   const [view, setView] = useState<View>("home");
@@ -189,6 +193,12 @@ export default function Home() {
   const [inquiryNotice, setInquiryNotice] = useState("");
   const [user, setUser] = useState<User | null>(null);
   const [email, setEmail] = useState("");
+  const [moderationEntry, setModerationEntry] = useState(false);
+  const [guestToken, setGuestToken] = useState<string | null>(null);
+  const [guestChallengeVersion, setGuestChallengeVersion] = useState(0);
+  const [guestPhoneConsent, setGuestPhoneConsent] = useState(false);
+  const guestPosting = !!(marketplace && guestSiteKey && guestSupabase && guestPublicKey && !user && !moderationEntry);
+  useEffect(() => { if (view !== "post" || !guestPosting) setGuestToken(null); }, [view, guestPosting]);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [photos, setPhotos] = useState<File[]>([]);
   const [editingListing, setEditingListing] = useState<ListingRow | null>(null);
@@ -216,6 +226,7 @@ export default function Home() {
       const params = new URLSearchParams(window.location.search);
       const listing = params.get("listing");
       const next = params.get("view");
+      setModerationEntry(next === "post" && params.get("admin") === "1");
       if (listing) {
         setSelectedId(marketplace ? listing : /^\d+$/.test(listing) ? Number(listing) : listing);
         setView("detail");
@@ -273,7 +284,8 @@ export default function Home() {
         fuel: row.fuel, gearbox: row.gearbox, emissionClass: row.emission_class, co2GKm: row.co2_g_km, city: row.city, body: row.body,
         photo: 0, imageUrl: row.imageUrl, imageUrls: row.imageUrls, details: row.details, sellerId: row.seller_id, contactPhone: row.contact_phone })));
         const returnId = localStorage.getItem("mmc-return-listing");
-        if (returnId && !new URLSearchParams(window.location.search).has("listing")) {
+        if (returnId && !new URLSearchParams(window.location.search).has("listing") &&
+            new URLSearchParams(window.location.search).get("admin") !== "1") {
           localStorage.removeItem("mmc-return-listing");
           setSelectedId(returnId);
           setView("detail");
@@ -339,6 +351,8 @@ export default function Home() {
     const url = new URL(window.location.href);
     url.searchParams.delete("listing");
     url.searchParams.delete("view");
+    url.searchParams.delete("admin");
+    setModerationEntry(false);
     if (next === "detail") url.searchParams.set("listing", String(listingId));
     else if (next !== "home") url.searchParams.set("view", next);
     if (url.href !== window.location.href) window.history.pushState(null, "", url);
@@ -415,6 +429,21 @@ export default function Home() {
     } finally { setBusy(false); }
   }
 
+  async function sendModeratorSignIn(event: FormEvent) {
+    event.preventDefault();
+    if (!marketplace || busy) return;
+    setBusy(true); setNotice(""); setListingError("");
+    try {
+      const redirect = new URL("/?view=post&admin=1", window.location.origin);
+      const { error } = await marketplace.auth.signInWithOtp({ email: email.trim(), options: {
+        emailRedirectTo: redirect.toString(), shouldCreateUser: false,
+      } });
+      if (error?.status === 429) setNotice("Изчакай преди нов опит. Провери вече получените писма.");
+      else setNotice("Ако адресът е на съществуващ профил, провери за линк за вход, включително в „Спам“.");
+    } catch { setListingError("Входът не е достъпен в момента."); }
+    finally { setBusy(false); }
+  }
+
   function AuthForm({ inquiry = false }: { inquiry?: boolean } = {}) {
     return <form className="post-form signin-form" onSubmit={sendSignIn}>
       <div className="auth-modes" role="group" aria-label="Избери вход или регистрация">
@@ -475,6 +504,58 @@ export default function Home() {
       setTimeout(() => document.getElementById("listing-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } catch { setListingError("Не успяхме да отворим обявата за редактиране. Опитай отново."); }
     finally { setBusy(false); }
+  }
+
+  async function sendGuestListing(event: FormEvent) {
+    event.preventDefault();
+    if (!guestPosting || !guestSupabase || !guestPublicKey || busy) return;
+    const validationError = validateListing(draftForm);
+    if (validationError) { setListingError(validationError); return; }
+    if (!guestToken || !guestPhoneConsent) {
+      setListingError("Потвърди, че телефонът ще е публичен след одобрение, и завърши проверката за сигурност.");
+      return;
+    }
+    const contactPhone = draftForm.contactPhone.trim().replace(/[\s()-]/g, "");
+    if (!/^(?:0[0-9]{7,14}|\+[1-9][0-9]{7,14})$/.test(contactPhone)) {
+      setListingError("Въведи валиден телефон за връзка, например +359 87 123 4567."); return;
+    }
+    setBusy(true); setNotice(""); setListingError("");
+    const form = new FormData();
+    form.set("listing", JSON.stringify({
+      make: draftForm.make, model: draftForm.model, year: Number(draftForm.year),
+      mileage: Number(draftForm.mileage), price: Number(draftForm.price), city: draftForm.city,
+      fuel: draftForm.fuel, gearbox: draftForm.gearbox, body: draftForm.body, details: draftForm.details,
+      emissionClass: draftForm.emissionClass, co2: draftForm.co2GKm === "" ? null : Number(draftForm.co2GKm),
+      contactPhone, publicPhoneConsent: guestPhoneConsent,
+    }));
+    let requested = false;
+    try {
+      for (const [index, file] of photos.entries()) {
+        let photo = await preparePhoto(file, 1600, 0.76);
+        if (photo.size > 1024 * 1024) photo = await preparePhoto(file, 1080, 0.72);
+        if (photo.size > 1024 * 1024) throw new Error("Снимката е прекалено голяма след обработка. Избери по-малка.");
+        form.append("photo", photo, `car-${index + 1}.jpg`);
+      }
+      requested = true;
+      const response = await fetch(`${guestSupabase.replace(/\/$/, "")}/functions/v1/guest-listing`, {
+        method: "POST", headers: { apikey: guestPublicKey, "x-turnstile-token": guestToken },
+        body: form, signal: AbortSignal.timeout(90_000),
+      });
+      const result = await response.json().catch(() => null);
+      const id = typeof result?.id === "string" && /^[0-9a-f-]{36}$/i.test(result.id) ? result.id : "";
+      if (response.status !== 201 || result?.status !== "pending" || !id) {
+        const description = typeof result?.error === "string" ? result.error : "Не успяхме да потвърдим получаването. Свържи се с нас, преди да изпращаш отново.";
+        setListingError(id ? `${description} Код: ${id}` : description);
+        return;
+      }
+      resetListingForm(); setGuestPhoneConsent(false);
+      setNotice(`Обявата е получена и чака одобрение. Още не е публична. Код: ${id}`);
+    } catch (error) {
+      setListingError(requested ? "Не успяхме да потвърдим получаването. Свържи се с нас, преди да изпращаш отново."
+        : error instanceof Error ? error.message : "Не успяхме да подготвим снимките.");
+    } finally {
+      setGuestToken(null); setGuestChallengeVersion(version => version + 1); setBusy(false);
+    }
   }
 
   async function saveLiveListing(event: FormEvent) {
@@ -790,7 +871,14 @@ export default function Home() {
 
     {view === "post" && <main className="page-width interior post-page"><div className="interior-heading"><span className="section-kicker">MMC AUTO</span><h1>{marketplace ? "Публикувай обява" : "Подготви обява"}</h1><p>{marketplace ? "Попълни данните и снимките. Обявата се публикува след преглед." : "Създай чернова на автомобила. Тя се пази само в този браузър и не е публична."}</p></div>
       {notice && <div role="status" className="notice">{notice}</div>}{listingError && <div role="alert" className="notice">{listingError}</div>}
-      {marketplace && !user && (PUBLIC_ACCOUNTS ? AuthForm() : <p className="notice">Публикуването без профил предстои. За съдействие с обява <a href="/contact">свържи се с нас</a>.</p>)}
+      {marketplace && !user && moderationEntry && <form className="post-form signin-form" onSubmit={sendModeratorSignIn}>
+        <h2>Вход за модератори</h2><p>Само за съществуващи профили с права за модерация.</p>
+        <label>Имейл<input type="email" autoComplete="email" required disabled={busy} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+        <button className="primary-button" type="submit" disabled={busy}>Изпрати линк за вход</button>
+      </form>}
+      {marketplace && user && moderationEntry && user.app_metadata?.role !== "admin" &&
+        <p className="notice">Този профил няма права за модерация.</p>}
+      {marketplace && !user && !moderationEntry && !guestPosting && (PUBLIC_ACCOUNTS ? AuthForm() : <p className="notice">Публикуването без профил предстои. За съдействие с обява <a href="/contact">свържи се с нас</a>.</p>)}
       {marketplace && user && <section className="account-section"><div className="account-heading"><div><span className="section-kicker">МОЯТ ПРОФИЛ</span><h2>Моите обяви</h2><p>{user.email}</p></div><button className="text-link" onClick={() => marketplace.auth.signOut()}>Изход</button></div>
         {myListings.length ? <div className="account-list">{myListings.map((row) => <article className="account-row" key={row.id}><CarPhoto photo={0} imageUrl={row.imageUrl} /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {euro(row.price_eur)} · {row.city}</small><span className={`status-pill status-${row.status}`}>{{ draft: "Чернова", pending: "Чака одобрение", active: "Публикувана", archived: "Свалена / архивирана" }[row.status]}</span>{row.status !== "archived" && <div className="listing-actions"><button className="edit-listing" type="button" disabled={busy} onClick={() => startEditingListing(row)}>Редактирай</button><button className="remove-listing" type="button" disabled={busy} onClick={() => removeMyListing(row)}>{row.status === "active" ? "Свали обявата" : "Изтрий обявата"}</button></div>}</div></article>)}</div> : <p className="account-empty">Все още нямаш изпратени обяви.</p>}
         <div className="inbox"><h3>Запитвания за моите обяви</h3>
@@ -800,15 +888,20 @@ export default function Home() {
           })}</div> : <p className="account-empty">Все още няма запитвания.</p>}
         </div>
       </section>}
-      {(!marketplace || user) && <form id="listing-editor" className="post-form listing-editor" onSubmit={marketplace ? saveLiveListing : saveDraft}><div className="editor-heading"><h2>{editingListing ? `Редактирай ${editingListing.make} ${editingListing.model}` : "Нова обява"}</h2>{editingListing && <button type="button" className="text-link" disabled={busy} onClick={() => { resetListingForm(); setListingError(""); setNotice(""); }}>Откажи редакцията</button>}</div>{editingListing && <p className="form-note">След запис обявата ще чака повторно одобрение. Дотогава няма да се вижда публично.</p>}<fieldset className="listing-fields" disabled={busy}><div className="form-grid">
+      {(!marketplace || user || guestPosting) && <form id="listing-editor" className="post-form listing-editor" onSubmit={guestPosting ? sendGuestListing : marketplace ? saveLiveListing : saveDraft}><div className="editor-heading"><h2>{editingListing ? `Редактирай ${editingListing.make} ${editingListing.model}` : guestPosting ? "Нова обява без регистрация" : "Нова обява"}</h2>{editingListing && <button type="button" className="text-link" disabled={busy} onClick={() => { resetListingForm(); setListingError(""); setNotice(""); }}>Откажи редакцията</button>}</div>{editingListing && <p className="form-note">След запис обявата ще чака повторно одобрение. Дотогава няма да се вижда публично.</p>}<fieldset className="listing-fields" disabled={busy}><div className="form-grid">
       {([ ["make", "Марка", "Напр. Volkswagen"], ["model", "Модел", "Напр. Golf"], ["year", "Година", "Напр. 2020"], ["mileage", "Пробег (км)", "Напр. 85000"], ["price", "Цена (€)", "Напр. 15900"], ["city", "Град", "Напр. Бургас"] ] as const).map(([key, label, placeholder]) => <label key={key}>{label}<input required type={["year", "mileage", "price"].includes(key) ? "number" : "text"} min="0" placeholder={placeholder} value={draftForm[key]} onChange={(e) => setDraftForm({ ...draftForm, [key]: e.target.value })} /></label>)}
       {([ ["fuel", "Гориво", ["Бензин", "Дизел", "Хибрид", "Електрически"]], ["gearbox", "Скоростна кутия", ["Ръчна", "Автоматична"]], ["body", "Купе", categories] ] as const).map(([key, label, options]) => <label key={key}>{label}<select value={draftForm[key]} onChange={(e) => setDraftForm({ ...draftForm, [key]: e.target.value, ...(key === "fuel" ? { emissionClass: "", co2GKm: "" } : {}) })}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>)}
       <label>Екологична категория<select disabled={draftForm.fuel === "Електрически"} value={draftForm.fuel === "Електрически" ? zeroEmissions : draftForm.emissionClass} onChange={(e) => setDraftForm({ ...draftForm, emissionClass: e.target.value })}><option value="">Не е посочена</option>{draftForm.fuel === "Електрически" && <option>{zeroEmissions}</option>}{emissionClasses.map((value) => <option key={value}>{value}</option>)}</select></label>
       <label>CO₂ емисии при движение (г/км)<input type="number" min="0" max="1000" step="1" disabled={draftForm.fuel === "Електрически"} value={draftForm.fuel === "Електрически" ? "0" : draftForm.co2GKm} onChange={(e) => setDraftForm({ ...draftForm, co2GKm: e.target.value })} placeholder="По документи, ако е известно" /></label>
-      {marketplace && <label>Телефон за връзка (по желание)<input type="tel" inputMode="tel" autoComplete="tel" maxLength={24} placeholder="+359 87 123 4567" value={draftForm.contactPhone} onChange={(e) => setDraftForm({ ...draftForm, contactPhone: e.target.value })} /><small>Ако го попълниш, номерът ще се вижда публично в обявата след одобрение.</small></label>}
-    </div>{marketplace && <><label className="photo-input">Описание<textarea maxLength={5000} rows={5} placeholder="Състояние, оборудване, сервизна история…" value={draftForm.details} onChange={(event) => setDraftForm({ ...draftForm, details: event.target.value })} /></label>{editingListing && <div className="existing-photos"><h3>Запазени снимки ({retainedPhotos.length})</h3>{retainedPhotos.length ? <div className="edit-photo-grid">{retainedPhotos.map((photo, index) => <div className="edit-photo" key={photo.path}>{photo.url ? <img src={photo.url} alt={`Снимка ${index + 1} на обявата`} /> : <span>Снимка {index + 1}</span>}<button type="button" disabled={busy} onClick={() => setRetainedPhotos((old) => old.filter((item) => item.path !== photo.path))} aria-label={`Премахни снимка ${index + 1}`}>Премахни</button></div>)}</div> : <p className="form-note">Няма запазени снимки. Можеш да добавиш нови по-долу.</p>}</div>}<label className="photo-input">{editingListing ? "Добави нови снимки (общо до 8, по 5 MB)" : "Снимки (до 8, по 5 MB)"}<input key={photoInputVersion} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => selectPhotos(event.target.files)} />{photos.length > 0 && <small>{photos.length} нови снимки избрани</small>}</label></>}<button className="primary-button" type="submit" disabled={busy}><Icon name="plus" size={18} /> {marketplace ? busy ? "Записване…" : editingListing ? "Запази промените за преглед" : "Изпрати за преглед" : "Запази чернова"}</button><p className="form-note">{marketplace ? "Ще виждаш състоянието на обявата си в „Моите обяви“ над формата." : "Тази версия не публикува обяви онлайн. Снимките, профилите и публичното публикуване са следваща стъпка."}</p></fieldset></form>}
+      {marketplace && <label>{guestPosting ? "Телефон за връзка (задължителен)" : "Телефон за връзка (по желание)"}<input required={guestPosting} type="tel" inputMode="tel" autoComplete="tel" maxLength={24} placeholder="+359 87 123 4567" value={draftForm.contactPhone} onChange={(e) => setDraftForm({ ...draftForm, contactPhone: e.target.value })} /><small>Номерът ще се вижда публично в обявата само след одобрение.</small></label>}
+    </div>{marketplace && <><label className="photo-input">Описание<textarea maxLength={5000} rows={5} placeholder="Състояние, оборудване, сервизна история…" value={draftForm.details} onChange={(event) => setDraftForm({ ...draftForm, details: event.target.value })} /></label>{editingListing && <div className="existing-photos"><h3>Запазени снимки ({retainedPhotos.length})</h3>{retainedPhotos.length ? <div className="edit-photo-grid">{retainedPhotos.map((photo, index) => <div className="edit-photo" key={photo.path}>{photo.url ? <img src={photo.url} alt={`Снимка ${index + 1} на обявата`} /> : <span>Снимка {index + 1}</span>}<button type="button" disabled={busy} onClick={() => setRetainedPhotos((old) => old.filter((item) => item.path !== photo.path))} aria-label={`Премахни снимка ${index + 1}`}>Премахни</button></div>)}</div> : <p className="form-note">Няма запазени снимки. Можеш да добавиш нови по-долу.</p>}</div>}<label className="photo-input">{editingListing ? "Добави нови снимки (общо до 8, по 5 MB)" : "Снимки (до 8, по 5 MB)"}<input key={photoInputVersion} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => selectPhotos(event.target.files)} />{photos.length > 0 && <small>{photos.length} нови снимки избрани</small>}</label></>}
+      {guestPosting && guestSiteKey && <>
+        <label className="guest-phone-consent"><input type="checkbox" required checked={guestPhoneConsent} onChange={(event) => setGuestPhoneConsent(event.target.checked)} /> Съгласен съм телефонът ми да се публикува за връзка с купувачи, след като обявата бъде одобрена.</label>
+        <GuestChallenge key={guestChallengeVersion} siteKey={guestSiteKey} onToken={setGuestToken} />
+      </>}
+      <button className="primary-button" type="submit" disabled={busy || (guestPosting && !guestToken)}><Icon name="plus" size={18} /> {marketplace ? busy ? "Записване…" : editingListing ? "Запази промените за преглед" : "Изпрати за преглед" : "Запази чернова"}</button><p className="form-note">{guestPosting ? "Без регистрация. Обявата и снимките не са публични, докато модератор не ги одобри." : marketplace ? "Ще виждаш състоянието на обявата си в „Моите обяви“ над формата." : "Тази версия не публикува обяви онлайн. Снимките, профилите и публичното публикуване са следваща стъпка."}</p></fieldset></form>}
       {marketplace && user?.app_metadata?.role === "admin" && <section className="account-section"><div className="account-heading"><div><span className="section-kicker">АДМИНИСТРАЦИЯ</span><h2>Чакащи обяви</h2></div></div>
-        {pendingListings.length ? <div className="account-list">{pendingListings.map((row) => <article className="account-row moderator-row" key={row.id}><PhotoGallery key={row.id} photo={0} imageUrls={row.imageUrls || []} className="moderator-gallery" /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {number(row.mileage_km)} км · {euro(row.price_eur)} · {row.city}</small><small>Продавач: {row.seller_id}</small><p>{row.details || "Няма добавено описание."}</p><div className="moderator-actions"><button disabled={busy} onClick={() => moderateListing(row.id, "active")}>Одобри</button><button disabled={busy} onClick={() => moderateListing(row.id, "archived")}>Отхвърли</button></div></div></article>)}</div> : <p className="account-empty">Няма обяви за преглед.</p>}
+        {pendingListings.length ? <div className="account-list">{pendingListings.map((row) => <article className="account-row moderator-row" key={row.id}><PhotoGallery key={row.id} photo={0} imageUrls={row.imageUrls || []} className="moderator-gallery" /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {number(row.mileage_km)} км · {euro(row.price_eur)} · {row.city}</small><small>Продавач: {row.seller_id}</small><small>Телефон за публикуване: {row.contact_phone || "Не е посочен"}{row.contact_phone && " (непотвърден)"}</small><p>{row.details || "Няма добавено описание."}</p><div className="moderator-actions"><button disabled={busy} onClick={() => moderateListing(row.id, "active")}>Одобри</button><button disabled={busy} onClick={() => moderateListing(row.id, "archived")}>Отхвърли</button></div></div></article>)}</div> : <p className="account-empty">Няма обяви за преглед.</p>}
       </section>}
     </main>}
 
