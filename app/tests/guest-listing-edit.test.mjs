@@ -134,3 +134,18 @@ test("slow multipart input is cancelled without reading an endless body", async 
   assert.equal(await boundedMultipart(request, 5), null);
   assert.equal(cancelled, true);
 });
+
+test("private EV edit updates only reported battery details and requeues the ad", async () => {
+  const state = { ...snapshot, fuel: "Електрически", battery_capacity_kwh: 61 };
+  const existing = setup({ state });
+  const result = await existing.handler(read());
+  assert.equal((await result.json()).battery.capacityKwh,"61");
+  const invalid = await existing.handler(put({battery:{healthPct:75}}));
+  assert.equal(invalid.status, 400);
+  const valid = await existing.handler(put({battery:{capacityKwh:62}}));
+  assert.equal(valid.status, 200);
+  const update = existing.calls.find(([operation]) => operation === "update").at(-1);
+  assert.equal(update.battery_capacity_kwh,62);
+  assert.equal(update.battery_health_pct,null);
+  assert.equal(update.status,"pending");
+});

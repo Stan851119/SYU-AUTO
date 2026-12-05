@@ -26,3 +26,7 @@ Saved searches store only the selected filters in the visitor's current browser.
 The public listing detail includes a report form for a suspected scam, incorrect information or a sold vehicle. The signal has no free-text or contact fields. The `listing-report` Edge function checks a fresh Turnstile result for the `listing_report` action and the exact allowed hostname. Apply the report migration before deploying the endpoint; the existing Turnstile secret is reused. Review signals from the moderation page. A report alone never hides or modifies an ad.
 
 The same private link lets a seller change the price, description and photos before or after approval, as long as the listing has not been archived. A changed listing returns to pending and is hidden until reviewed again. The edit request and the moderator action use the version the person actually reviewed, so a newer change is not silently overwritten. No email, phone or storage path is returned by the private edit API.
+
+## Electric vehicles
+
+The homepage EV shortcut uses the existing electric fuel filter with a shareable results link. An EV seller may optionally enter battery capacity, a reported state-of-health measurement with both its method and date, and a battery warranty end date. No values are inferred or pulled from the model name. Battery information remains under the same moderation rules and is labeled as seller-provided. Apply the additive battery migration before deploying the updated guest functions and frontend.
