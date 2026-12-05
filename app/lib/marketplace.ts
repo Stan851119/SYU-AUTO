@@ -21,6 +21,7 @@ export type ListingRow = {
   body: string;
   city: string;
   contact_phone: string | null;
+  contact_email?: string | null;
   details: string;
   photo_paths: string[];
   status: "draft" | "pending" | "active" | "archived";
@@ -68,6 +69,15 @@ export async function loadActiveListings() {
   return withImages((data || []) as ListingRow[]);
 }
 
+// Keep seller email out of the catalogue fetch. RLS still allows it only for approved listings.
+export async function loadPublicListingEmail(id: string) {
+  if (!marketplace || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return null;
+  const { data, error } = await marketplace.from("car_listings")
+    .select("contact_email").eq("id", id).eq("status", "active").maybeSingle();
+  if (error) throw error;
+  return typeof data?.contact_email === "string" ? data.contact_email : null;
+}
+
 // Resolve public links independently of the recent-listing feed. Never expose drafts.
 export async function loadActiveListing(id: string, client = marketplace): Promise<ListingRow | null> {
   if (!client || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
@@ -83,7 +93,7 @@ export async function loadActiveListing(id: string, client = marketplace): Promi
 export async function loadMyListings(sellerId: string) {
   if (!marketplace) return [];
   const { data, error } = await marketplace.from("car_listings")
-    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,details,photo_paths,status,updated_at")
+    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,contact_email,details,photo_paths,status,updated_at")
     .eq("seller_id", sellerId).order("created_at", { ascending: false }).limit(100);
   if (error) throw error;
   return withImages((data || []) as ListingRow[]);
@@ -92,7 +102,7 @@ export async function loadMyListings(sellerId: string) {
 export async function loadPendingListings() {
   if (!marketplace) return [];
   const { data, error } = await marketplace.from("car_listings")
-    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,details,photo_paths,status,updated_at")
+    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,contact_email,details,photo_paths,status,updated_at")
     .eq("status", "pending").order("created_at", { ascending: true }).limit(100);
   if (error) throw error;
   return withImages((data || []) as ListingRow[]);

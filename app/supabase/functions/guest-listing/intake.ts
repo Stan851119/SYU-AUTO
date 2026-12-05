@@ -1,3 +1,5 @@
+import { parseContactEmail } from "../_shared/contact-email.ts";
+
 export const challengeAction = "guest_listing";
 export const maxPhotos = 8;
 export const maxPhotoBytes = 1024 * 1024;
@@ -52,17 +54,22 @@ export function parseGuestListing(value: unknown, currentYear = new Date().getUT
   const { fuel, gearbox, body } = data;
   if (!make || !model || !city || details === null || year === null || mileage === null || price === null ||
       typeof fuel !== "string" || !fuels.includes(fuel) || typeof gearbox !== "string" || !gearboxes.includes(gearbox) ||
-      typeof body !== "string" || !bodies.includes(body) || data.publicPhoneConsent !== true) return null;
-  const enteredPhone = boundedText(data.contactPhone, 1, 24)?.replace(/[\s()-]/g, "");
+      typeof body !== "string" || !bodies.includes(body)) return null;
+  const hasPhone = data.contactPhone != null && data.contactPhone !== "";
+  const hasEmail = data.contactEmail != null && data.contactEmail !== "";
+  const enteredPhone = hasPhone ? boundedText(data.contactPhone, 1, 24)?.replace(/[\s()-]/g, "") : null;
   const phone = enteredPhone?.startsWith("0") ? `+359${enteredPhone.slice(1)}` : enteredPhone;
-  if (!phone || !/^\+[1-9][0-9]{7,14}$/.test(phone)) return null;
+  const email = hasEmail ? parseContactEmail(data.contactEmail) : null;
+  if ((!hasPhone && !hasEmail) ||
+      (hasPhone && (!phone || !/^\+[1-9][0-9]{7,14}$/.test(phone) || data.publicPhoneConsent !== true)) ||
+      (hasEmail && (!email || data.publicEmailConsent !== true))) return null;
   const electric = fuel === "Електрически";
   const emissionClass = electric ? "Нулеви емисии" : data.emissionClass || null;
   if (!electric && emissionClass !== null && (typeof emissionClass !== "string" || !emissions.includes(emissionClass))) return null;
   const co2 = electric ? 0 : data.co2 === null ? null : integer(data.co2, 0, 1000);
   if (!electric && data.co2 !== null && co2 === null) return null;
   return { make, model, city, details, year, mileage_km: mileage, price_eur: price, fuel, gearbox, body,
-    contact_phone: phone, emission_class: emissionClass, co2_g_km: co2 };
+    contact_phone: phone || null, contact_email: email, emission_class: emissionClass, co2_g_km: co2 };
 }
 
 export function acceptsChallenge(receipt: unknown, origin: string, now = Date.now()) {
