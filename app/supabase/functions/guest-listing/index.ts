@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
+import { makeGuestSaleAccess } from "../_shared/guest-sale-token.ts";
 import { sanitizePhoto } from "../_shared/photo.ts";
 import { guestIntake, InvalidGuestPhoto } from "./handler.ts";
 import { isGuestServiceOwner, isUuid, photoMime } from "./intake.ts";
@@ -18,8 +19,16 @@ Deno.serve(guestIntake(() => {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }) },
   });
+  const access = () => makeGuestSaleAccess(quotaSecret, ownerId);
   return {
     ownerId,
+    async issueSaleToken(id) { return await (await access()).issue(id); },
+    async verifySaleToken(token) { return await (await access()).verify(token); },
+    async markListingSold(id) {
+      const { error } = await admin.from("car_listings").update({ status: "archived" })
+        .eq("id", id).eq("seller_id", ownerId).in("status", ["pending", "active"]);
+      if (error) throw error;
+    },
     async verify(token) {
       const response = await fetch(verifyUrl, {
         method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000),

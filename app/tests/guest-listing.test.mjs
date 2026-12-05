@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { acceptsChallenge, boundedMultipart, isGuestServiceOwner, maxBodyBytes, parseGuestListing } from "../supabase/functions/guest-listing/intake.ts";
 import { guestIntake, InvalidGuestPhoto } from "../supabase/functions/guest-listing/handler.ts";
 
+import { makeGuestSaleAccess, parseGuestSaleToken } from "../supabase/functions/_shared/guest-sale-token.ts";
+
 const origin = "https://mmcauto.bg";
 const receipt = () => ({ success: true, challenge_ts: new Date().toISOString(), hostname: "mmcauto.bg", action: "guest_listing" });
 const ownerId = "00000000-0000-4000-8000-000000000001";
+const saleAccess = makeGuestSaleAccess("deterministic-test-secret-with-extra-characters", ownerId);
 const input = { make: " Toyota ", model: "Corolla", year: 2020, mileage: 0, price: 18000, city: "Бургас",
   details: "", fuel: "Хибрид", gearbox: "Автоматична", body: "Седан", co2: null, emissionClass: "Euro 6",
   contactPhone: "087 123 4567", publicPhoneConsent: true };
@@ -27,6 +30,9 @@ function fixture(changes = {}) {
     async writePhoto(path, file) { calls.push(["photo", path, file]); },
     async removePhotos(paths) { calls.push(["remove", paths]); },
     async insertPending(row) { calls.push(["insert", row]); },
+    async issueSaleToken(id) { return (await saleAccess).issue(id); },
+    async verifySaleToken(token) { return (await saleAccess).verify(token); },
+    async markListingSold(id) { calls.push(["archived", id]); },
     ...changes,
   };
   return { calls, handler: guestIntake(() => backend) };
@@ -70,7 +76,8 @@ test("confirmed intake writes photos under the new ID and only inserts one pendi
   const { handler, calls } = fixture();
   const response = await handler(request({ ...input, status: "active", id: "unused", seller_id: "unused", photo_paths: ["unused"] }, [photo()]));
   assert.equal(response.status, 201);
-  const { id, status } = await response.json();
+  const { id, status, saleToken } = await response.json();
+  assert.equal(parseGuestSaleToken(saleToken)?.id, id);
   assert.equal(status, "pending");
   assert.equal(response.headers.get("access-control-allow-origin"), origin);
   assert.deepEqual(calls.map(([name]) => name), ["verify", "owner", "quota", "photo", "insert"]);
@@ -155,4 +162,58 @@ test("rejects malformed or header-injecting seller email in intake and outbound 
     assert.equal(sellerEmailHref(contactEmail), null);
   }
   assert.equal(sellerEmailHref("Seller+cars@EXAMPLE.test"), "mailto:Seller+cars@example.test");
+});
+
+function saleRequest(body, options = {}) {
+  const { headers = {}, ...rest } = options;
+  return new Request("https://example.test/functions/v1/guest-listing", {
+    method: "PATCH", body: typeof body === "string" ? body : JSON.stringify(body),
+    ...rest, headers: { origin, "content-type": "application/json", ...headers },
+  });
+}
+
+test("sale link is issued only on creation and changes only its own listing", async () => {
+  const { handler, calls } = fixture();
+  const created = await handler(request(input));
+  const { id, saleToken } = await created.json();
+  assert.equal(created.headers.get("cache-control"), "no-store");
+  assert.equal(parseGuestSaleToken(saleToken)?.id, id);
+  const success = await handler(saleRequest({ token: saleToken }));
+  assert.equal(success.status, 200);
+  assert.deepEqual(await success.json(), { status: "archived" });
+  assert.deepEqual(calls.at(-1), ["archived", id]);
+  const repeat = await handler(saleRequest({ token: saleToken }));
+  assert.equal(repeat.status, 200);
+});
+
+test("rejects modified, foreign, and oversized sale requests before any writes", async () => {
+  const { handler, calls } = fixture();
+  const id = "21a02186-5879-4bf7-b6ec-b39473abbda9";
+  const token = await (await saleAccess).issue(id);
+  const changedToken = token.replace(id, ownerId);
+  const wrongOwner = await makeGuestSaleAccess("deterministic-test-secret-with-extra-characters", id);
+  const requests = [
+    [saleRequest({ token: changedToken }), 400],
+    [saleRequest({ token: await wrongOwner.issue(id) }), 400],
+    [saleRequest({ id, token }), 400],
+    [saleRequest({ token: token + "a" }), 400],
+    [saleRequest({ token }, { headers: { origin: "https://example.test" } }), 403],
+    [saleRequest(JSON.stringify({ token }) + " ".repeat(512)), 400],
+    [saleRequest({ token }, { headers: { "content-type": "text/plain" } }), 400],
+    [new Request("https://example.test/functions/v1/guest-listing#" + token, { headers: { origin } }), 405],
+  ];
+  for (const [req, status] of requests) assert.equal((await handler(req)).status, status);
+  assert.deepEqual(calls, []);
+});
+
+test("a failed submission and a failed archive never claim success or disclose a token", async () => {
+  const id = "21a02186-5879-4bf7-b6ec-b39473abbda9";
+  const token = await (await saleAccess).issue(id);
+  const current = fixture({ async insertPending() { throw new Error("offline"); }, async markListingSold() { throw new Error("offline"); } });
+  const uncertain = await current.handler(request(input));
+  assert.equal(uncertain.status, 502);
+  assert.equal(Object.hasOwn(await uncertain.json(), "saleToken"), false);
+  const failed = await current.handler(saleRequest({ token }));
+  assert.equal(failed.status, 503);
+  assert.equal(Object.hasOwn(await failed.json(), "saleToken"), false);
 });
