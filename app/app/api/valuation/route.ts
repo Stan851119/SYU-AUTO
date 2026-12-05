@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readLimitedJson, RequestError } from "../../../lib/request-security";
 import { estimateCar, isValuableCondition, parseValuationInput } from "../../../lib/valuation";
+import { estimateWithAtlas } from "../../../lib/valuation-atlas";
 import { mmcListingsProvider } from "../../../lib/valuation-provider";
 
 export const runtime = "nodejs";
@@ -30,8 +31,12 @@ export async function POST(request: NextRequest) {
     const snapshot = isValuableCondition(input.exterior)
       ? await mmcListingsProvider.loadComparables(input, asOf)
       : { source: "mmc_active_listings" as const, priceBasis: "asking_prices" as const, asOf: asOf.toISOString(), rows: [] };
-    return json(estimateCar(input, snapshot));
+    const result = estimateCar(input, snapshot);
+    if (result.status !== "insufficient_data") return json(result);
+    return json(await estimateWithAtlas(input, asOf) ?? result);
   } catch {
+    const fallback = await estimateWithAtlas(input, asOf);
+    if (fallback) return json(fallback);
     return json({ error: "Данните за оценка временно не са достъпни. Опитай отново по-късно." }, 503);
   }
 }

@@ -161,7 +161,8 @@ function ValuationOutcome({ state }: { state: ValuationState }) {
     <p><strong>Ценови диапазон:</strong> {euro(result.lowPrice)} – {euro(result.highPrice)}</p>
     <p><strong>Препоръчителна цена за обява:</strong> {euro(result.recommendedAskingPrice)}</p>
     {asking !== null && <ValuationPriceGuide asking={asking} low={result.lowPrice} mid={result.estimatedPrice} high={result.highPrice} />}
-    <p>Източник: {result.sampleSize} сравними активни обяви в MMC AUTO към {new Date(result.asOf).toLocaleDateString("bg-BG", { timeZone: "Europe/Sofia" })}.</p>
+    <p>Източник: {result.sampleSize} {result.source === "automarket_atlas" ? "сравними обяви за България от AutoMarket Atlas" : "сравними активни обяви в MMC AUTO"} към {new Date(result.asOf).toLocaleDateString("bg-BG", { timeZone: "Europe/Sofia" })}.</p>
+    {result.source === "automarket_atlas" && <p>Препоръчителната цена за обява е медианата на източника.</p>}
     <p className="valuation-caution">Сравняваме обявени цени, не реално платени суми. Ориентирът не отчита оборудване, история или техническо и външно състояние.</p>
   </>;
 }
@@ -825,7 +826,7 @@ export default function Home() {
       </aside></div>
       <details className="valuation-method"><summary>Как получаваме ценовия ориентир?</summary>
         <p>Сравняваме активни обяви в MMC AUTO за същия модел, гориво и скоростна кутия, на разстояние до {valuationRules.yearDifference} години и {number(valuationRules.mileageDifference)} км. Обявите трябва да са създадени през последните {valuationRules.maxListingAgeDays} дни и обновени през последните {valuationRules.maxUpdateAgeDays} дни. Премахваме вероятни повторения и ограничаваме обявите от един продавач.</p>
-        <p>Прогнозата е средната по подреждане цена (медианата). Диапазонът обхваща средните 50% от сравнимите цени. Препоръката за обявяване е малко под медианата (35-и персентил), освен когато цените съвпадат. Не добавяме измислени корекции за състояние и не ползваме генеративен модел за сумите.</p>
+        <p>Прогнозата е средната по подреждане цена (медианата). Диапазонът обхваща средните 50% от сравнимите цени. При данни от MMC AUTO препоръката е 35-ият персентил. При налични данни от AutoMarket Atlas препоръката е медианата на източника. Не добавяме измислени корекции за състояние и не ползваме генеративен модел за сумите.</p>
       </details></section>
       {<section className="sell-publish"><div><span className="section-kicker">03 / ТВОЯТА ОБЯВА</span><h2>Готов ли си за следващата стъпка?</h2><p>Добави снимки, опиши автомобила и го предложи в MMC Auto.</p></div><button className="primary-button" onClick={() => navigate("post")}>Подготви обява <Icon name="plus" size={19} /></button></section>}
     </main>}

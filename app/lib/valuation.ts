@@ -57,8 +57,8 @@ const methodologyVersion = "near-comparables-v1" as const;
 
 export type ValuationResult = {
   schemaVersion: typeof schemaVersion;
-  methodologyVersion: typeof methodologyVersion;
-  source: MarketSnapshot["source"];
+  methodologyVersion: typeof methodologyVersion | "atlas-standard-v1";
+  source: MarketSnapshot["source"] | "automarket_atlas";
   priceBasis: MarketSnapshot["priceBasis"];
   asOf: string;
   sampleSize: number;
