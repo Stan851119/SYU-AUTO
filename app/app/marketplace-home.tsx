@@ -370,6 +370,7 @@ export default function Home() {
   function navigate(next: View, listingId = selectedId) {
 
     const url = new URL(window.location.href);
+    if (url.hash === "#search") url.hash = "";
     url.searchParams.delete("listing");
     url.searchParams.delete("view");
     url.searchParams.delete("admin");
@@ -855,12 +856,17 @@ export default function Home() {
         <p>Разгледай обяви, сравни предложенията и запази любимите си автомобили на едно място.</p>
         <div className="hero-points"><span><Icon name="car" size={25} /> Лесно търсене</span><span><Icon name="heart" size={24} /> Запазени обяви</span><span><Icon name="shield" size={25} /> Ясна информация</span></div>
       </div></div></section>
-      <div className="home-search page-width" id="search">{SearchForm()}</div>
+      <div className="home-search page-width" id="search" tabIndex={-1}>{SearchForm()}</div>
       <main className="page-width home-content">
         <section className="valuation-promo"><div><span className="section-kicker">ОЦЕНИ И ПРОДАЙ</span><h2>Твоята кола. Следващата стъпка.</h2><p>Провери ценовия ориентир и подготви своята обява.</p></div><button className="primary-button" onClick={() => navigate("valuation")}>Започни сега <Icon name="arrow" size={17} /></button></section>
         <div className="section-head listings-head"><div><span className="section-kicker">ПЪРВА ВЕРСИЯ</span><h2>{marketplace ? "Последни обяви" : "Примерни обяви"}</h2><p>{marketplace ? "Обявите се показват след преглед." : "Данните и снимките тук са демонстрационни."}</p></div><button className="text-link" onClick={() => { setFilters(initialFilters); navigate("results"); }}>Виж всички <Icon name="arrow" size={17} /></button></div>
         {cars.length ? <div className="cards-grid">{cars.slice(0, 4).map((car) => <CarCard car={car} key={car.id} />)}</div> : <div className="empty-state"><Icon name="car" size={36} /><h2>Очакваме първите обяви</h2><p>Публикуваните след преглед автомобили ще се появят тук.</p></div>}
-        {listingError && <p role="alert" className="notice">{listingError}</p>}<div className="benefits"><div><Icon name="search" size={30} /><strong>Търсене с филтри</strong><p>Марка, бюджет, гориво и още.</p></div><div><Icon name="heart" size={30} /><strong>Любими автомобили</strong><p>Запази интересните обяви.</p></div><div><Icon name="car" size={30} /><strong>Обяви на едно място</strong><p>Разгледай детайлите удобно.</p></div><div><Icon name="plus" size={30} /><strong>Подготви обява</strong><p>{marketplace ? "Изпрати за преглед." : "Създай чернова в браузъра."}</p></div></div>
+        {listingError && <p role="alert" className="notice">{listingError}</p>}<nav className="benefits" aria-label="Бързи връзки">
+          <a href="#search"><Icon name="search" size={30} /><strong>Търсене с филтри</strong><p>Марка, бюджет, гориво и още.</p></a>
+          <a href="/?view=favorites"><Icon name="heart" size={30} /><strong>Любими автомобили</strong><p>Запази интересните обяви.</p></a>
+          <a href="/?view=results"><Icon name="car" size={30} /><strong>Обяви на едно място</strong><p>Разгледай детайлите удобно.</p></a>
+          <a href="/?view=post"><Icon name="plus" size={30} /><strong>Подготви обява</strong><p>{marketplace ? "Изпрати за преглед." : "Създай чернова в браузъра."}</p></a>
+        </nav>
       </main>
     </>}
 
