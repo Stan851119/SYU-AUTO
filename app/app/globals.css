@@ -374,3 +374,16 @@ button { cursor: pointer; }
 .guest-sale-link { width: 100%; padding: 10px 12px; border: 1px solid #e4e8ed; border-radius: 8px; }
 .guest-management-page .detail-panel { max-width: 720px; margin: 0 auto; }
 .guest-management-content p { line-height: 1.55; }
+
+.saved-searches { margin-top: 12px; padding: 14px 18px; border-radius: 12px; border: 1px solid #e4e8ed; color: #172131; background: #fff; }
+.saved-searches-header, .saved-searches-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.saved-searches-list { display: grid; gap: 10px; list-style: none; margin: 10px 0 0; padding: 0; }
+.saved-searches-item { border-top: 1px solid #e4e8ed; padding-top: 8px; }
+.saved-searches-label { flex: 1 1 10rem; overflow-wrap: anywhere; }
+.saved-searches-actions { display: flex; gap: 8px; }
+.saved-searches-notice { margin: 8px 0 0; font-size: .85rem; }
+.saved-searches button { min-height: 38px; }
+.saved-searches button:disabled { opacity: .55; cursor: not-allowed; }
+#saved-searches-panel { scroll-margin-top: 85px; }
+.main-nav .mobile-saved-searches { display: none; }
+@media (max-width: 1000px) { .main-nav.open .mobile-saved-searches { display: block; } }

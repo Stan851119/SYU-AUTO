@@ -3,3 +3,7 @@ project_id = "mmc-auto"
 # No user JWT: Turnstile verification and service-role-only durable quotas run inside this function.
 [functions.guest-listing]
 verify_jwt = false
+
+# No user JWT: Turnstile verification and service-role-only admission run inside this function.
+[functions.listing-report]
+verify_jwt = false

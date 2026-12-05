@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
 import { makeGuestSaleAccess } from "../_shared/guest-sale-token.ts";
 import { sanitizePhoto } from "../_shared/photo.ts";
+import type { GuestEditSnapshot } from "./edit.ts";
 import { guestIntake, InvalidGuestPhoto } from "./handler.ts";
 import { isGuestServiceOwner, isUuid, photoMime } from "./intake.ts";
 
@@ -28,6 +29,27 @@ Deno.serve(guestIntake(() => {
       const { error } = await admin.from("car_listings").update({ status: "archived" })
         .eq("id", id).eq("seller_id", ownerId).in("status", ["pending", "active"]);
       if (error) throw error;
+    },
+    edit: {
+      async load(id) {
+        const { data, error } = await admin.from("car_listings")
+          .select("status,updated_at,price_eur,details,photo_paths,contact_phone,contact_email")
+          .eq("id", id).eq("seller_id", ownerId).in("status", ["pending", "active"]).maybeSingle();
+        if (error) throw error;
+        return data as GuestEditSnapshot | null;
+      },
+      async update(id, snapshot, next) {
+        const { data, error } = await admin.from("car_listings").update(next)
+          .eq("id", id).eq("seller_id", ownerId).eq("status", snapshot.status)
+          .eq("updated_at", snapshot.updated_at).select("updated_at").maybeSingle();
+        if (error) throw error;
+        return data?.updated_at ?? null;
+      },
+      async photo(path) {
+        const { data, error } = await admin.storage.from(bucket).download(path);
+        if (error) return null;
+        return data;
+      },
     },
     async verify(token) {
       const response = await fetch(verifyUrl, {

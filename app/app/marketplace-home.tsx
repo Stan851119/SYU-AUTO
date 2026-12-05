@@ -10,6 +10,9 @@ import { preparePhoto } from "../lib/prepare-photo";
 import { parseContactEmail, sellerEmailHref } from "../supabase/functions/_shared/contact-email";
 import { parseGuestSaleToken } from "../supabase/functions/_shared/guest-sale-token";
 import { GuestChallenge } from "./guest-challenge";
+import { SavedSearches } from "./saved-searches";
+import { ListingReport } from "./listing-report";
+import { ModerationReports } from "./moderation-reports";
 
 type Car = {
   id: number | string;
@@ -663,13 +666,17 @@ export default function Home() {
     } finally { setBusy(false); }
   }
 
-  async function moderateListing(id: string, status: "active" | "archived") {
+  async function moderateListing(id: string, status: "active" | "archived", reviewedVersion: string) {
     if (!marketplace || user?.app_metadata?.role !== "admin" || busy) return;
     setBusy(true); setListingError("");
     try {
-      const { error } = await marketplace.from("car_listings").update({ status }).eq("id", id).eq("status", "pending").select("id").single();
+      const { data, error } = await marketplace.from("car_listings").update({ status }).eq("id", id).eq("status", "pending").eq("updated_at", reviewedVersion).select("id").maybeSingle();
       if (error) setListingError(`Не успяхме да променим обявата: ${error.message}`);
-      else {
+      else if (!data) {
+        try { setPendingListings(await loadPendingListings()); }
+        catch { /* Leave the message below; a fresh page can reload the queue. */ }
+        setListingError("Обявата е променена или свалена. Прегледай актуалната версия преди решение.");
+      } else {
         setPendingListings((old) => old.filter((row) => row.id !== id));
         if (status === "active") {
           try {
@@ -820,6 +827,10 @@ export default function Home() {
           <button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}>Начало</button>
           <button className={view === "results" ? "active" : ""} onClick={() => { setFilters(initialFilters); navigate("results"); }}>Обяви</button>
           <button onClick={() => { navigate("home"); setTimeout(() => document.getElementById("search")?.scrollIntoView({ behavior: "smooth" }), 50); }}>Търсене</button>
+          <button className="mobile-saved-searches" onClick={() => {
+            navigate("results");
+            requestAnimationFrame(() => { const panel = document.getElementById("saved-searches-panel"); panel?.focus({ preventScroll: true }); panel?.scrollIntoView({ block: "start" }); });
+          }}>Запазени търсения</button>
           <button className={view === "valuation" ? "active" : ""} onClick={() => navigate("valuation")}>Оцени и продай</button>
           <button className={view === "favorites" ? "active" : ""} onClick={() => navigate("favorites")}>Любими {favorites.length > 0 && <span className="nav-count">{favorites.length}</span>}</button>
           <button className={view === "compare" ? "active" : ""} onClick={() => navigate("compare")}>Сравни {comparedCars.length > 0 && <span className="nav-count">{comparedCars.length}</span>}</button>
@@ -881,7 +892,7 @@ export default function Home() {
         : sentInquiryIds.includes(String(selected.id)) ? <p>Вече си изпратил запитване за тази обява.</p>
         : <form onSubmit={sendInquiry}><label>Съобщение до продавача<textarea required minLength={10} maxLength={2000} rows={4} value={inquiryMessage} onChange={(event) => setInquiryMessage(event.target.value)} placeholder="Здравейте, автомобилът още ли е наличен?" /></label><p>Имейлът ти ({user.email}) ще бъде показан на продавача, за да може да ти отговори.</p><button className="primary-button" type="submit" disabled={busy}>{busy ? "Изпращане…" : "Изпрати запитване"}</button></form>}
         {inquiryNotice && <p role="status" className="inquiry-notice">{inquiryNotice}</p>}
-      </section>}{!marketplace && <div className="detail-hint">Примерна обява — запитванията са достъпни за реалните обяви.</div>}</div></div>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && hasContactActions && <div className="seller-contact-dock"><SellerContactActions car={selected} /></div>}</main>}
+      </section>}{marketplace && !selected.draft && typeof selected.id === "string" && <ListingReport key={selected.id} listingId={selected.id} />}{!marketplace && <div className="detail-hint">Примерна обява — запитванията са достъпни за реалните обяви.</div>}</div></div>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && hasContactActions && <div className="seller-contact-dock"><SellerContactActions car={selected} /></div>}</main>}
 
     {view === "valuation" && <main className="page-width valuation-page">
       <section className="sell-hero" aria-labelledby="sell-title">
@@ -952,8 +963,9 @@ export default function Home() {
       </>}
       <button className="primary-button" type="submit" disabled={busy || (guestPosting && !guestToken)}><Icon name="plus" size={18} /> {marketplace ? busy ? "Записване…" : editingListing ? "Запази промените за преглед" : "Изпрати за преглед" : "Запази чернова"}</button><p className="form-note">{guestPosting ? "Без регистрация. Обявата и снимките не са публични, докато модератор не ги одобри." : marketplace ? "Ще виждаш състоянието на обявата си в „Моите обяви“ над формата." : "Тази версия не публикува обяви онлайн. Снимките, профилите и публичното публикуване са следваща стъпка."}</p></fieldset></form>}
       {marketplace && user?.app_metadata?.role === "admin" && <section className="account-section"><div className="account-heading"><div><span className="section-kicker">АДМИНИСТРАЦИЯ</span><h2>Чакащи обяви</h2></div></div>
-        {pendingListings.length ? <div className="account-list">{pendingListings.map((row) => <article className="account-row moderator-row" key={row.id}><PhotoGallery key={row.id} photo={0} imageUrls={row.imageUrls || []} className="moderator-gallery" /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {number(row.mileage_km)} км · {euro(row.price_eur)} · {row.city}</small><small>Продавач: {row.seller_id}</small><small>Телефон за публикуване: {row.contact_phone || "Не е посочен"}{row.contact_phone && " (непотвърден)"}</small>{row.contact_email && <small>Имейл за публикуване: {row.contact_email} (непотвърден)</small>}<p>{row.details || "Няма добавено описание."}</p><div className="moderator-actions"><button disabled={busy} onClick={() => moderateListing(row.id, "active")}>Одобри</button><button disabled={busy} onClick={() => moderateListing(row.id, "archived")}>Отхвърли</button></div></div></article>)}</div> : <p className="account-empty">Няма обяви за преглед.</p>}
+        {pendingListings.length ? <div className="account-list">{pendingListings.map((row) => <article className="account-row moderator-row" key={row.id}><PhotoGallery key={row.id} photo={0} imageUrls={row.imageUrls || []} className="moderator-gallery" /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {number(row.mileage_km)} км · {euro(row.price_eur)} · {row.city}</small><small>Продавач: {row.seller_id}</small><small>Телефон за публикуване: {row.contact_phone || "Не е посочен"}{row.contact_phone && " (непотвърден)"}</small>{row.contact_email && <small>Имейл за публикуване: {row.contact_email} (непотвърден)</small>}<p>{row.details || "Няма добавено описание."}</p><div className="moderator-actions"><button disabled={busy} onClick={() => moderateListing(row.id, "active", row.updated_at)}>Одобри</button><button disabled={busy} onClick={() => moderateListing(row.id, "archived", row.updated_at)}>Отхвърли</button></div></div></article>)}</div> : <p className="account-empty">Няма обяви за преглед.</p>}
       </section>}
+      {marketplace && user?.app_metadata?.role === "admin" && <ModerationReports key={user.id} />}
     </main>}
 
     <footer className="site-footer"><div className="page-width footer-inner"><div><strong><em>MMC</em> AUTO</strong><p>Автомобили в България.</p></div><div><button onClick={() => navigate("home")}>Начало</button><button onClick={() => { setFilters(initialFilters); navigate("results"); }}>Обяви</button><button onClick={() => navigate("valuation")}>Оцени и продай</button>{PUBLIC_ACCOUNTS && <button onClick={() => navigate("post")}>Моят профил</button>}<a href="/contact">Контакти</a></div><small>© 2026 MMC AUTO</small></div><section className="page-width footer-social" aria-labelledby="footer-social-title"><h2 id="footer-social-title">Следвай ни</h2><p>MMC Auto и в социалните мрежи.</p><div className="footer-social-links">{socialProfiles.map((profile) => <div className="footer-social-item" key={profile.name}>{profile.href ? <a className="footer-social-icon" href={profile.href} target="_blank" rel="noopener noreferrer" aria-label={`Следвай MMC Auto в ${profile.name}`}><SocialIcon name={profile.icon} /></a> : <span className="footer-social-icon social-coming-soon" title="Официалният профил предстои"><SocialIcon name={profile.icon} /></span>}<span>{profile.name}</span></div>)}</div>{!socialProfiles.some((profile) => profile.href) && <small className="footer-social-note">Линковете към официалните ни профили предстоят.</small>}</section></footer>
@@ -963,7 +975,7 @@ export default function Home() {
   </div>;
 
   function SearchForm() {
-    return <form className="search-panel" onSubmit={runSearch}><div className="search-fields">
+    return <><form className="search-panel" onSubmit={runSearch}><div className="search-fields">
       <label>Марка<select value={filters.make} onChange={(e) => updateFilter("make", e.target.value)}><option value="">Всички марки</option>{makes.map((make) => <option key={make}>{make}</option>)}</select></label>
       <label>Модел<input value={filters.model} onChange={(e) => updateFilter("model", e.target.value)} placeholder="Всички модели" /></label>
       <label>Цена от<input type="number" min="0" value={filters.min} onChange={(e) => updateFilter("min", e.target.value)} placeholder="Мин. €" /></label>
@@ -993,6 +1005,11 @@ export default function Home() {
         <button type="submit" className="advanced-search-submit">Покажи {matches.length} {matches.length === 1 ? "обява" : "обяви"} <Icon name="arrow" size={16} /></button>
       </div>
     </>}
-    </form>;
+    </form><div id="saved-searches-panel" tabIndex={-1}><SavedSearches filters={filters} onApply={(next) => {
+      setFilters(next);
+      setAdvanced(!!(next.body || next.year || next.yearMax || next.mileageMin || next.mileageMax || next.originCity || next.radiusKm || next.gearbox || next.emissionClass));
+      if (!next.originCity && sort === "distanceAsc") setSort("newest");
+      navigate("results");
+    }} /></div></>;
   }
 }
