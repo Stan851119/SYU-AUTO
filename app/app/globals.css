@@ -41,7 +41,7 @@ button { cursor: pointer; }
 .hero-points { display: flex; gap: 27px; margin-top: 29px; font-size: 12px; font-weight: 750; }
 .hero-points span { display: flex; align-items: center; gap: 9px; }
 .hero-points svg { color: #f02c41; }
-.home-search { position: relative; z-index: 3; margin-top: -56px; }
+.home-search { position: relative; z-index: 3; margin-top: -56px; scroll-margin-top: 85px; }
 .search-panel { background: white; border-radius: 14px; padding: 22px 24px 13px; box-shadow: 0 10px 24px #27304117; border: 1px solid #e9ecf0; }
 .search-fields { display: grid; grid-template-columns: 1.18fr 1.18fr 1fr 1fr 1fr 1fr 1.2fr; gap: 13px; align-items: end; }
 .search-fields label, .advanced-fields label { font-size: 12px; color: #4d5666; font-weight: 600; min-width: 0; }
@@ -98,7 +98,9 @@ button { cursor: pointer; }
 .compare-card-button { width: calc(100% - 28px); margin: 0 14px 14px; padding: 9px 10px; border: 1px solid #d8dee7; border-radius: 6px; background: #fff; color: #344052; font-size: 12px; font-weight: 750; text-align: center; }
 .compare-card-button.selected, .compare-detail-button[aria-pressed="true"] { border-color: #e11f33; background: #fff1f3; color: #bf1628; }
 .benefits { margin-top: 27px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; padding: 24px; background: #fff; border-radius: 10px; border: 1px solid #e7eaf0; }
-.benefits > div { display: grid; grid-template-columns: 34px 1fr; gap: 0 9px; align-items: center; }
+.benefits > a { display: grid; grid-template-columns: 34px 1fr; gap: 0 9px; align-items: center; padding: 8px; border: 1px solid #e7eaf0; border-radius: 8px; color: inherit; text-decoration: none; }
+.benefits > a:hover { border-color: #df1e31; background: #fff6f7; }
+.benefits > a:focus-visible { outline: 2px solid #bf172a; outline-offset: 3px; }
 .benefits svg { grid-row: span 2; color: #df1e31; }
 .benefits strong { font-size: 12px; }
 .benefits p { margin: 4px 0 0; font-size: 11px; color: #737c88; }
@@ -231,7 +233,7 @@ button { cursor: pointer; }
   .search-fields { grid-template-columns: 1fr 1fr; }.search-fields label:nth-child(2) { grid-column: span 1; }.search-fields label:nth-child(5), .search-fields label:nth-child(6) { display: none; }.search-button { grid-column: span 2; }
   .category-grid { grid-template-columns: repeat(2, 1fr); }.category-tile .category-image { height: 115px; }
   .cards-grid, .results-grid { grid-template-columns: 1fr 1fr; }.car-photo { height: 112px; }.image-label { font-size: 7px; }.favorite-button { width: 29px; height: 29px; }
-  .car-card-body strong { white-space: normal; min-height: 31px; }.car-meta { min-height: 28px; }.benefits { padding: 18px; gap: 19px; }.benefits > div { display: block; }.benefits svg { margin-bottom: 7px; }
+  .car-card-body strong { white-space: normal; min-height: 31px; }.car-meta { min-height: 28px; }.benefits { padding: 18px; gap: 19px; }.benefits > a { display: block; }.benefits svg { margin-bottom: 7px; }
   .form-grid { grid-template-columns: 1fr; }.post-form { padding: 18px; }.detail-photo { height: 250px; }
   .account-row { grid-template-columns: 100px 1fr; gap: 11px; }.account-row .car-photo { height: 95px; }
   .moderator-row { grid-template-columns: 1fr; }.moderator-row .moderator-gallery .detail-photo { height: 220px; }
