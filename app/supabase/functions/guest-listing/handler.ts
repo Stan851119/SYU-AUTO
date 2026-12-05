@@ -1,3 +1,5 @@
+import { manageGuestListing, InvalidGuestPhoto, type GuestEditBackend } from "./edit.ts";
+export { InvalidGuestPhoto } from "./edit.ts";
 import { readGuestSaleToken } from "../_shared/guest-sale-token.ts";
 import { acceptsChallenge, boundedMultipart, isUuid, maxPhotoBytes, maxPhotos, parseGuestListing, photoMime, trustedOrigins } from "./intake.ts";
 
@@ -6,6 +8,7 @@ export type PendingListing = Fields & { id: string; seller_id: string; status: "
 
 export interface GuestListingBackend {
   ownerId: string;
+  edit?: GuestEditBackend;
   verify(token: string): Promise<unknown>;
   claimQuota(contact: string): Promise<boolean>;
   validateOwner(): Promise<boolean>;
@@ -24,11 +27,11 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
     const respond = (status: number, body: object) => new Response(JSON.stringify(body), { status, headers });
     if (!trustedOrigins.has(origin)) return respond(403, { error: "Непозволен източник." });
     Object.assign(headers, {
-      "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST, PATCH, OPTIONS",
-      "Access-Control-Allow-Headers": "content-type, apikey, x-turnstile-token",
+      "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST, PATCH, PUT, OPTIONS",
+      "Access-Control-Allow-Headers": "content-type, apikey, x-turnstile-token, x-guest-edit-token, x-guest-action",
     });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-    if (request.method !== "POST" && request.method !== "PATCH") return respond(405, { error: "Непозволена заявка." });
+    if (request.method !== "POST" && request.method !== "PATCH" && request.method !== "PUT") return respond(405, { error: "Непозволена заявка." });
 
     const unavailable = () => respond(503, { error: "Изпращането без профил временно не е достъпно. Опитай по-късно." });
     let backend: GuestListingBackend | null;
@@ -45,6 +48,10 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
         await backend.markListingSold(listingId);
         return respond(200, { status: "archived" });
       } catch { return unavailable(); }
+    }
+    const manageAction = request.headers.get("x-guest-action");
+    if (request.method === "PUT" || manageAction === "read" || manageAction === "photo") {
+      return backend.edit ? await manageGuestListing(request, { ...backend, edit: backend.edit }, headers) : unavailable();
     }
     const token = request.headers.get("x-turnstile-token");
     if (!token || token.length > 2048) return respond(400, { error: "Завърши проверката за сигурност." });
@@ -104,4 +111,3 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
     return respond(201, { status: "pending", id, saleToken });
   };
 }
-export class InvalidGuestPhoto extends Error {}

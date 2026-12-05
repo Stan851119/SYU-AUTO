@@ -16,7 +16,7 @@ type Turnstile = {
 };
 const getWidget = () => (window as Window & { turnstile?: Turnstile }).turnstile;
 
-export function GuestChallenge({ siteKey, onToken }: { siteKey: string; onToken: (token: string | null) => void }) {
+export function GuestChallenge({ siteKey, onToken, action = "guest_listing" }: { siteKey: string; onToken: (token: string | null) => void; action?: string }) {
   const container = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
@@ -27,14 +27,14 @@ export function GuestChallenge({ siteKey, onToken }: { siteKey: string; onToken:
     let active = true;
     try {
       const widget = turnstile.render(container.current, {
-        sitekey: siteKey, action: "guest_listing", theme: "auto",
+        sitekey: siteKey, action, theme: "auto",
         callback(token) { if (active) { setError(false); onToken(token); } },
         "expired-callback"() { if (active) onToken(null); },
         "error-callback"() { if (active) { setError(true); onToken(null); } },
       });
       return () => { active = false; turnstile.remove(widget); };
     } catch { setError(true); onToken(null); }
-  }, [ready, siteKey, onToken]);
+  }, [ready, siteKey, onToken, action]);
 
   return <>
     <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive"

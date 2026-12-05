@@ -18,3 +18,11 @@ The signing scope is distinct from quota HMACs but shares the long-lived `GUEST_
 6. Staging cleanup: remove leftover unreferenced private uploads. When an INSERT's response is uncertain, files are deliberately retained to avoid deleting photos attached to a committed pending listing. Compare a guest owner's photo directory UUID to a corresponding listing and photo path; remove only old objects still unreferenced. Rejected listings/photos use the existing moderation data retention workflow.
 
 Local checks: from `app/`, run `npm run typecheck`, `node --experimental-strip-types --test tests/*.test.mjs`, and `npm run build`. Check the Edge function and shared sanitizer via Deno. Staging behavior needs a real configured Turnstile widget and Supabase project; never test by enabling the feature on production.
+
+## Saved searches and reports
+
+Saved searches store only the selected filters in the visitor's current browser. No registration, cross-device sync or alerts are involved.
+
+The public listing detail includes a report form for a suspected scam, incorrect information or a sold vehicle. The signal has no free-text or contact fields. The `listing-report` Edge function checks a fresh Turnstile result for the `listing_report` action and the exact allowed hostname. Apply the report migration before deploying the endpoint; the existing Turnstile secret is reused. Review signals from the moderation page. A report alone never hides or modifies an ad.
+
+The same private link lets a seller change the price, description and photos before or after approval, as long as the listing has not been archived. A changed listing returns to pending and is hidden until reviewed again. The edit request and the moderator action use the version the person actually reviewed, so a newer change is not silently overwritten. No email, phone or storage path is returned by the private edit API.

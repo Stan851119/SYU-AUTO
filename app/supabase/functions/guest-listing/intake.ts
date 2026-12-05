@@ -80,16 +80,21 @@ export function acceptsChallenge(receipt: unknown, origin: string, now = Date.no
     at >= now - 5 * 60_000 && at <= now + 30_000;
 }
 
-export async function boundedMultipart(request: Request) {
+export async function boundedMultipart(request: Request, timeoutMs?: number) {
   const type = request.headers.get("content-type");
   if (!type?.toLowerCase().startsWith("multipart/form-data;") || Number(request.headers.get("content-length")) > maxBodyBytes) return null;
   const reader = request.body?.getReader();
   if (!reader) return null;
   const chunks: Uint8Array[] = [];
-  let size = 0;
+  let size = 0, timedOut = false;
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+    timedOut = true;
+    void reader.cancel().catch(() => undefined);
+  }, timeoutMs);
   try {
     while (true) {
       const { done, value } = await reader.read();
+      if (timedOut) return null;
       if (done) break;
       size += value.byteLength;
       if (size > maxBodyBytes) { await reader.cancel(); return null; }
@@ -100,5 +105,5 @@ export async function boundedMultipart(request: Request) {
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     return await new Response(bytes, { headers: { "Content-Type": type } }).formData();
   } catch { return null; }
-  finally { reader.releaseLock(); }
+  finally { if (timer !== undefined) clearTimeout(timer); reader.releaseLock(); }
 }
