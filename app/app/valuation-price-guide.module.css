@@ -1,0 +1,44 @@
+.guide {
+  margin-block: 1.15rem;
+  padding-block-start: 1rem;
+  border-top: 1px solid #474747;
+}
+
+.guide p {
+  margin: .35rem 0 1.25rem;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .25rem;
+  position: relative;
+}
+
+.track::before {
+  content: "";
+  position: absolute;
+  top: -.78rem;
+  left: var(--valuation-position);
+  transform: translateX(-50%);
+  border: .32rem solid transparent;
+  border-top-color: currentColor;
+}
+
+.track span {
+  height: .45rem;
+  border-radius: .2rem;
+  background: #eab23b;
+}
+
+.track span:first-child { background: #208f63; }
+.track span:nth-child(2) { background: #6ea86e; }
+.track span:nth-child(4) { background: #df8144; }
+.track span:last-child { background: #dc4a4b; }
+
+.labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: .45rem;
+  font-size: .75rem;
+}
