@@ -1,3 +1,4 @@
+import { electricFuel, parseEvBattery } from "../_shared/ev-battery.ts";
 import { parseContactEmail } from "../_shared/contact-email.ts";
 
 export const challengeAction = "guest_listing";
@@ -63,13 +64,15 @@ export function parseGuestListing(value: unknown, currentYear = new Date().getUT
   if ((!hasPhone && !hasEmail) ||
       (hasPhone && (!phone || !/^\+[1-9][0-9]{7,14}$/.test(phone) || data.publicPhoneConsent !== true)) ||
       (hasEmail && (!email || data.publicEmailConsent !== true))) return null;
-  const electric = fuel === "Електрически";
+  const electric = fuel === electricFuel;
+  const battery = parseEvBattery(fuel, data.battery);
+  if (battery.error) return null;
   const emissionClass = electric ? "Нулеви емисии" : data.emissionClass || null;
   if (!electric && emissionClass !== null && (typeof emissionClass !== "string" || !emissions.includes(emissionClass))) return null;
   const co2 = electric ? 0 : data.co2 === null ? null : integer(data.co2, 0, 1000);
   if (!electric && data.co2 !== null && co2 === null) return null;
   return { make, model, city, details, year, mileage_km: mileage, price_eur: price, fuel, gearbox, body,
-    contact_phone: phone || null, contact_email: email, emission_class: emissionClass, co2_g_km: co2 };
+    contact_phone: phone || null, contact_email: email, emission_class: emissionClass, co2_g_km: co2, ...battery.columns };
 }
 
 export function acceptsChallenge(receipt: unknown, origin: string, now = Date.now()) {

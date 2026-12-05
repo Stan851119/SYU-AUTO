@@ -3,11 +3,13 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { parseGuestSaleToken } from "../../supabase/functions/_shared/guest-sale-token";
 import { preparePhoto } from "../../lib/prepare-photo";
+import { EvBatteryFields } from "../ev-battery-fields";
+import { batteryInputsFromColumns, electricFuel, emptyBatteryInputs, parseEvBattery, type BatteryInputs } from "../../supabase/functions/_shared/ev-battery";
 
 const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publicKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const maxFile = 5 * 1024 * 1024;
-type EditableListing = { status: "active" | "pending"; version: string; price: number; description: string; photoCount: number };
+type EditableListing = { status: "active" | "pending"; version: string; price: number; description: string; photoCount: number; electric?: boolean; battery?: BatteryInputs };
 type Mode = "loading" | "ready" | "confirm" | "busy" | "done" | "invalid" | "unavailable";
 
 function endpoint() {
@@ -32,6 +34,7 @@ export function ManageListing() {
   const [notice, setNotice] = useState("");
   const [price, setPrice] = useState("");
   const [description, setDescription] = useState("");
+  const [battery, setBattery] = useState<BatteryInputs>({ ...emptyBatteryInputs });
   const [keep, setKeep] = useState<number[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [inputVersion, setInputVersion] = useState(0);
@@ -52,6 +55,7 @@ export function ManageListing() {
   const setNewSnapshot = useCallback((next: EditableListing) => {
     clearPreviews();
     setListing(next); setPrice(String(next.price)); setDescription(next.description);
+    setBattery(next.battery ?? { ...emptyBatteryInputs });
     setKeep(Array.from({ length: next.photoCount }, (_, index) => index));
     setFiles([]); setInputVersion(v => v + 1);
     setPreviews({}); setPreviewLoading(false); setNeedsReload(false);
@@ -125,12 +129,14 @@ export function ManageListing() {
         description.length > 5000 || keep.length + files.length > 8) {
       setError("Провери цената, описанието и избора на снимки."); return;
     }
+    const batteryResult = listing.electric ? parseEvBattery(electricFuel, battery) : null;
+    if (batteryResult?.error) { setError(batteryResult.error); return; }
     pendingWrite.current = true;
     setError(""); setNotice(""); setMode("busy");
     let requested = false;
     try {
       const form = new FormData();
-      form.set("listing", JSON.stringify({ price: value, description, version: listing.version, keep }));
+      form.set("listing", JSON.stringify({ price: value, description, version: listing.version, keep, ...(listing.electric ? { battery } : {}) }));
       for (const [index, file] of files.entries()) {
         let photo = await preparePhoto(file, 1600, 0.76);
         if (photo.size > 1024 * 1024) photo = await preparePhoto(file, 1080, 0.72);
@@ -151,7 +157,7 @@ export function ManageListing() {
         setError(typeof result?.error === "string" ? result.error : "Не успяхме да запазим промените.");
         setMode("ready"); return;
       }
-      const next = parseEditable({ ...result, price: value, description: description.trim() });
+      const next = parseEditable({ ...result, price: value, description: description.trim(), electric: listing.electric, battery: batteryResult?.columns ? batteryInputsFromColumns(batteryResult.columns) : undefined });
       if (!next) throw new Error("Save not confirmed");
       setNewSnapshot(next);
       setNotice(result.unchanged ? "Няма промени за запис." : "Промените са изпратени за преглед. Обявата временно не е публична.");
@@ -206,6 +212,7 @@ export function ManageListing() {
     {listing && <form className="post-form listing-editor" onSubmit={save}>
       <label>Цена (€)<input type="number" min={1} max={10000000} step={1} required value={price} onChange={event => setPrice(event.target.value)} /></label>
       <label>Описание<textarea maxLength={5000} rows={5} value={description} onChange={event => setDescription(event.target.value)} /></label>
+      {listing.electric && <EvBatteryFields value={battery} onChange={setBattery} />}
       {listing.photoCount > 0 && <div className="existing-photos">
         <h2>Запазени снимки ({keep.length})</h2>
         <button type="button" className="text-link" disabled={previewLoading} onClick={() => void loadPreviews()}>{previewLoading ? "Зареждаме снимките…" : "Покажи снимките"}</button>

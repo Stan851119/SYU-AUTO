@@ -1,3 +1,4 @@
+import type { BatteryColumns } from "../supabase/functions/_shared/ev-battery";
 import { createClient } from "@supabase/supabase-js";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -6,7 +7,7 @@ const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 // Publishable/anon key only. Database RLS remains the authorization boundary.
 export const marketplace = url && key ? createClient(url, key) : null;
 
-export type ListingRow = {
+export type ListingRow = Partial<BatteryColumns> & {
   id: string;
   seller_id: string;
   make: string;
@@ -63,7 +64,7 @@ async function withImages(rows: ListingRow[], client = marketplace) {
 export async function loadActiveListings() {
   if (!marketplace) return [];
   const { data, error } = await marketplace.from("car_listings")
-    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,details,photo_paths,status,updated_at")
+    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,battery_capacity_kwh,battery_health_pct,battery_health_measured_on,battery_health_method,battery_warranty_until,body,city,contact_phone,details,photo_paths,status,updated_at")
     .eq("status", "active").order("created_at", { ascending: false }).limit(60);
   if (error) throw error;
   return withImages((data || []) as ListingRow[]);
@@ -82,7 +83,7 @@ export async function loadPublicListingEmail(id: string) {
 export async function loadActiveListing(id: string, client = marketplace): Promise<ListingRow | null> {
   if (!client || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const { data, error } = await client.from("car_listings")
-    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,details,photo_paths,status,updated_at")
+    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,battery_capacity_kwh,battery_health_pct,battery_health_measured_on,battery_health_method,battery_warranty_until,body,city,contact_phone,details,photo_paths,status,updated_at")
     .eq("id", id).eq("status", "active").maybeSingle();
   if (error) throw error;
   if (!data) return null;
@@ -93,7 +94,7 @@ export async function loadActiveListing(id: string, client = marketplace): Promi
 export async function loadMyListings(sellerId: string) {
   if (!marketplace) return [];
   const { data, error } = await marketplace.from("car_listings")
-    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,contact_email,details,photo_paths,status,updated_at")
+    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,battery_capacity_kwh,battery_health_pct,battery_health_measured_on,battery_health_method,battery_warranty_until,body,city,contact_phone,contact_email,details,photo_paths,status,updated_at")
     .eq("seller_id", sellerId).order("created_at", { ascending: false }).limit(100);
   if (error) throw error;
   return withImages((data || []) as ListingRow[]);
@@ -102,7 +103,7 @@ export async function loadMyListings(sellerId: string) {
 export async function loadPendingListings() {
   if (!marketplace) return [];
   const { data, error } = await marketplace.from("car_listings")
-    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,body,city,contact_phone,contact_email,details,photo_paths,status,updated_at")
+    .select("id,seller_id,make,model,year,mileage_km,price_eur,fuel,gearbox,emission_class,co2_g_km,battery_capacity_kwh,battery_health_pct,battery_health_measured_on,battery_health_method,battery_warranty_until,body,city,contact_phone,contact_email,details,photo_paths,status,updated_at")
     .eq("status", "pending").order("created_at", { ascending: true }).limit(100);
   if (error) throw error;
   return withImages((data || []) as ListingRow[]);

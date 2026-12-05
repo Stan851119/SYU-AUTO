@@ -1,7 +1,9 @@
+import { batteryInputsFromColumns, electricFuel, parseEvBattery, type BatteryColumns } from "../_shared/ev-battery.ts";
 import { parseGuestSaleToken } from "../_shared/guest-sale-token.ts";
 import { boundedMultipart, isUuid, maxPhotoBytes, maxPhotos, photoMime } from "./intake.ts";
 
-export type GuestEditSnapshot = {
+export type GuestEditSnapshot = Partial<BatteryColumns> & {
+  fuel: string;
   status: "active" | "pending";
   updated_at: string;
   price_eur: number;
@@ -10,7 +12,7 @@ export type GuestEditSnapshot = {
   contact_phone: string | null;
   contact_email: string | null;
 };
-export type GuestEditUpdate = { price_eur: number; details: string; photo_paths: string[]; status: "pending" };
+export type GuestEditUpdate = Partial<BatteryColumns> & { price_eur: number; details: string; photo_paths: string[]; status: "pending" };
 
 export type GuestEditBackend = {
   load(id: string): Promise<GuestEditSnapshot | null>;
@@ -45,7 +47,7 @@ function parseEdit(value: unknown) {
       typeof version !== "string" || !validVersion(version) || !Array.isArray(keep) || keep.length > maxPhotos ||
       !keep.every(i => typeof i === "number" && Number.isInteger(i) && i >= 0 && i < maxPhotos) ||
       new Set(keep).size !== keep.length) return null;
-  return { price, description: description.trim(), version, keep: keep as number[] };
+  return { price, description: description.trim(), version, keep: keep as number[], battery: (value as Record<string, unknown>).battery };
 }
 
 async function parsePrivateRequest(request: Request) {
@@ -94,6 +96,7 @@ export async function manageGuestListing(request: Request, backend: Dependencies
       return json(200, {
         status: snapshot.status, version: snapshot.updated_at, price: snapshot.price_eur,
         description: snapshot.details, photoCount: snapshot.photo_paths.length,
+        ...(snapshot.fuel === electricFuel ? { electric: true, battery: batteryInputsFromColumns(snapshot) } : {}),
       });
     }
     if (!isEdit) {
@@ -120,7 +123,13 @@ export async function manageGuestListing(request: Request, backend: Dependencies
         value.type !== photoMime || value.size < 1 || value.size > maxPhotoBytes)) return json(400, { error: "Избери общо до 8 подготвени JPG снимки." });
     const kept = changes.keep.map(index => snapshot.photo_paths[index]);
     if (kept.some(path => !path || !imagePath(backend.ownerId, id, path))) return json(400, { error: "Невалиден избор на снимки." });
-    const changed = snapshot.price_eur !== changes.price || snapshot.details !== changes.description || files.length > 0 ||
+    const parsedBattery = snapshot.fuel === electricFuel && changes.battery !== undefined
+      ? parseEvBattery(electricFuel, changes.battery) : null;
+    if (parsedBattery?.error) return json(400, { error: parsedBattery.error });
+    const batteryColumns = parsedBattery?.columns;
+    const updatedBattery = batteryColumns && (Object.keys(batteryColumns) as Array<keyof BatteryColumns>)
+      .some(key => (snapshot[key] ?? null) !== batteryColumns[key]);
+    const changed = updatedBattery || snapshot.price_eur !== changes.price || snapshot.details !== changes.description || files.length > 0 ||
       kept.length !== snapshot.photo_paths.length || kept.some((path, i) => path !== snapshot.photo_paths[i]);
     if (!changed) return json(200, { status: snapshot.status, version: snapshot.updated_at, photoCount: kept.length, unchanged: true });
     const quotaContact = snapshot.contact_phone ?? (snapshot.contact_email ? "email:" + snapshot.contact_email.toLowerCase() : null);
@@ -139,7 +148,7 @@ export async function manageGuestListing(request: Request, backend: Dependencies
     let version: string | null;
     try {
       version = await backend.edit.update(id, snapshot, {
-        price_eur: changes.price, details: changes.description, photo_paths: [...kept, ...staged], status: "pending",
+        price_eur: changes.price, details: changes.description, photo_paths: [...kept, ...staged], status: "pending", ...batteryColumns,
       });
     } catch {
       // The update might have committed; never remove any version of its photos on an uncertain outcome.

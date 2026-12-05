@@ -33,7 +33,7 @@ Deno.serve(guestIntake(() => {
     edit: {
       async load(id) {
         const { data, error } = await admin.from("car_listings")
-          .select("status,updated_at,price_eur,details,photo_paths,contact_phone,contact_email")
+          .select("status,updated_at,price_eur,details,photo_paths,contact_phone,contact_email,fuel,battery_capacity_kwh,battery_health_pct,battery_health_measured_on,battery_health_method,battery_warranty_until")
           .eq("id", id).eq("seller_id", ownerId).in("status", ["pending", "active"]).maybeSingle();
         if (error) throw error;
         return data as GuestEditSnapshot | null;
