@@ -1,37 +1,160 @@
-export type Comparable = { make: string; model: string; year: number; mileage: number; price: number };
-export type Exterior = "excellent" | "normal" | "scratches" | "dents" | "damage";
-export type ValuationInput = { make: string; model: string; year: number; mileage: number; exterior: Exterior };
-export type Valuation = { low: number; mid: number; high: number; count: number; demo: boolean };
+export const valuationFuels = ["Бензин", "Дизел", "Хибрид", "Електрически"] as const;
+export const valuationGearboxes = ["Ръчна", "Автоматична"] as const;
+export const valuationExteriors = ["excellent", "normal", "scratches", "dents", "damage"] as const;
 
-const exteriorFactor: Record<Exterior, number> = {
-  excellent: 1.03,
-  normal: 1,
-  scratches: 0.95,
-  dents: 0.90,
-  damage: 0.80,
+export type Exterior = typeof valuationExteriors[number];
+export type ValuationInput = {
+  make: string;
+  model: string;
+  year: number;
+  mileage: number;
+  fuel: typeof valuationFuels[number];
+  gearbox: typeof valuationGearboxes[number];
+  exterior: Exterior;
+  excludeListingId?: string;
 };
 
-// Prototype coefficients: assumptions for a broad guide, not observed sale-price data.
-// Use advertised prices of close matches; live mode requires at least three.
-export function estimateCar(input: ValuationInput, catalog: Comparable[], demo: boolean): Valuation | null {
-  if (!input.make.trim() || !input.model.trim() || !Number.isInteger(input.year) ||
-    input.year < 1980 || input.year > new Date().getFullYear() + 1 ||
-    !Number.isFinite(input.mileage) || input.mileage < 0 || input.mileage > 1_000_000 ||
-    !(input.exterior in exteriorFactor)) return null;
+export const valuationRules = {
+  minComparables: 6,
+  minSellers: 3,
+  yearDifference: 2,
+  mileageDifference: 40_000,
+  maxListingAgeDays: 180,
+  maxUpdateAgeDays: 90,
+  maxFetchedRows: 200,
+  maxPerSeller: 3,
+} as const;
 
-  const matches = catalog.filter((car) => car.make.toLocaleLowerCase("bg") === input.make.toLocaleLowerCase("bg") &&
-    car.model.toLocaleLowerCase("bg") === input.model.toLocaleLowerCase("bg") &&
-    Math.abs(car.year - input.year) <= 5 && car.price > 0 && car.mileage >= 0);
-  if (matches.length < (demo ? 1 : 3)) return null;
+export type Comparable = {
+  id: string;
+  seller_id: string;
+  make: string;
+  model: string;
+  year: number;
+  mileage_km: number;
+  price_eur: number;
+  fuel: string;
+  gearbox: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
 
-  const adjusted = matches.map((car) => {
-    const ageAdjustment = Math.max(0.65, Math.min(1.35, 1 + (input.year - car.year) * 0.07));
-    const mileageAdjustment = Math.max(0.8, Math.min(1.2, 1 + (car.mileage - input.mileage) / 10_000 * 0.015));
-    return car.price * ageAdjustment * mileageAdjustment * exteriorFactor[input.exterior];
-  }).sort((a, b) => a - b);
-  const middle = Math.floor(adjusted.length / 2);
-  const median = adjusted.length % 2 ? adjusted[middle] : (adjusted[middle - 1] + adjusted[middle]) / 2;
-  const spread = demo ? 0.2 : 0.15;
-  const round = (value: number) => Math.round(value / 100) * 100;
-  return { low: round(median * (1 - spread)), mid: round(median), high: round(median * (1 + spread)), count: matches.length, demo };
+export type MarketSnapshot = {
+  source: "mmc_active_listings";
+  priceBasis: "asking_prices";
+  asOf: string;
+  rows: readonly Comparable[];
+};
+
+// Licensed adapters can be implemented here once data rights and schema are verified.
+export type MarketDataProvider = {
+  loadComparables(input: ValuationInput, asOf: Date): Promise<MarketSnapshot>;
+};
+
+const schemaVersion = 1 as const;
+const methodologyVersion = "near-comparables-v1" as const;
+
+export type ValuationResult = {
+  schemaVersion: typeof schemaVersion;
+  methodologyVersion: typeof methodologyVersion | "atlas-standard-v1";
+  source: MarketSnapshot["source"] | "automarket_atlas";
+  priceBasis: MarketSnapshot["priceBasis"];
+  asOf: string;
+  sampleSize: number;
+  currency: "EUR";
+} & (
+  | { status: "estimated"; estimatedPrice: number; lowPrice: number; highPrice: number; recommendedAskingPrice: number }
+  | { status: "insufficient_data" | "unsupported_condition" }
+);
+
+const supportedExteriors = new Set<Exterior>(["excellent", "normal", "scratches"]);
+export const isValuableCondition = (exterior: Exterior) => supportedExteriors.has(exterior);
+const normalize = (s: string) => s.trim().normalize("NFC").toLocaleLowerCase("bg");
+const label = (v: unknown, max: number) => typeof v === "string" &&
+  v.trim().length <= max && /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .+/&()'’\-]*$/u.test(v.trim())
+  ? v.trim().normalize("NFC") : null;
+
+function isOption<const T extends readonly string[]>(value: unknown, options: T): value is T[number] {
+  return typeof value === "string" && options.some(option => option === value);
+}
+
+function integerBetween(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function parseValuationInput(value: unknown, now = new Date()): ValuationInput | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const make = label(row.make, 60);
+  const model = label(row.model, 80);
+  const { year, mileage, fuel, gearbox, exterior, excludeListingId } = row;
+  if (!make || !model || !integerBetween(year, 1980, now.getUTCFullYear() + 1) ||
+      !integerBetween(mileage, 0, 1_000_000) || !isOption(fuel, valuationFuels) ||
+      !isOption(gearbox, valuationGearboxes) || !isOption(exterior, valuationExteriors) ||
+      (excludeListingId !== undefined && (typeof excludeListingId !== "string" ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(excludeListingId)))) return null;
+  return { make, model, year, mileage, fuel, gearbox, exterior, excludeListingId: typeof excludeListingId === "string" ? excludeListingId.toLowerCase() : undefined };
+}
+
+export const daysBefore = (date: Date, days: number) => new Date(date.getTime() - days * 86_400_000);
+const validTime = (value: string, start: number, end: number) => {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms >= start && ms <= end;
+};
+
+function percentile(sorted: number[], p: number): number {
+  const i = (sorted.length - 1) * p;
+  const lo = Math.floor(i);
+  return sorted[lo] + (sorted[Math.ceil(i)] - sorted[lo]) * (i - lo);
+}
+
+export function estimateCar(input: ValuationInput, snapshot: MarketSnapshot): ValuationResult {
+  const ts = new Date(snapshot.asOf);
+  const newerThan = daysBefore(ts, valuationRules.maxUpdateAgeDays).getTime();
+  const createdAfter = daysBefore(ts, valuationRules.maxListingAgeDays).getTime();
+  const base = {
+    schemaVersion, methodologyVersion, source: snapshot.source,
+    priceBasis: snapshot.priceBasis, asOf: snapshot.asOf, currency: "EUR" as const,
+  };
+  if (!isValuableCondition(input.exterior)) return { ...base, status: "unsupported_condition", sampleSize: 0 };
+
+  const matching = snapshot.rows.filter(car =>
+    car.status === "active" && Boolean(car.id && car.seller_id) && car.id !== input.excludeListingId &&
+    normalize(car.make) === normalize(input.make) && normalize(car.model) === normalize(input.model) &&
+    car.fuel === input.fuel && car.gearbox === input.gearbox &&
+    integerBetween(car.year, input.year - valuationRules.yearDifference, input.year + valuationRules.yearDifference) &&
+    integerBetween(car.mileage_km, Math.max(0, input.mileage - valuationRules.mileageDifference), input.mileage + valuationRules.mileageDifference) &&
+    Number.isFinite(car.price_eur) && car.price_eur >= 1 && car.price_eur <= 10_000_000 &&
+    validTime(car.created_at, createdAfter, ts.getTime()) &&
+    validTime(car.updated_at, newerThan, ts.getTime())
+  ).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || a.id.localeCompare(b.id));
+
+  const sellers = new Map<string, number>();
+  const ids = new Set<string>();
+  const fingerprints = new Set<string>();
+  const prices: number[] = [];
+  for (const car of matching) {
+    // Conservatively count matching mileage/year from one seller once, even when re-listed at a new price.
+    const fingerprint = JSON.stringify([car.seller_id, car.year, car.mileage_km]);
+    const sellerCount = sellers.get(car.seller_id) ?? 0;
+    if (ids.has(car.id) || fingerprints.has(fingerprint) || sellerCount >= valuationRules.maxPerSeller) continue;
+    ids.add(car.id);
+    fingerprints.add(fingerprint);
+    sellers.set(car.seller_id, sellerCount + 1);
+    prices.push(car.price_eur);
+  }
+  const sampleSize = prices.length;
+  if (sampleSize < valuationRules.minComparables || sellers.size < valuationRules.minSellers) {
+    return { ...base, status: "insufficient_data", sampleSize };
+  }
+
+  prices.sort((a, b) => a - b);
+  return {
+    ...base, status: "estimated", sampleSize,
+    estimatedPrice: Math.round(percentile(prices, 0.5)),
+    lowPrice: Math.round(percentile(prices, 0.25)),
+    highPrice: Math.round(percentile(prices, 0.75)),
+    recommendedAskingPrice: Math.round(percentile(prices, 0.35)),
+  };
 }
