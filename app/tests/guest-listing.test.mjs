@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { acceptsChallenge, boundedMultipart, maxBodyBytes, parseGuestListing } from "../supabase/functions/guest-listing/intake.ts";
+import { acceptsChallenge, boundedMultipart, isGuestServiceOwner, maxBodyBytes, parseGuestListing } from "../supabase/functions/guest-listing/intake.ts";
 import { guestIntake, InvalidGuestPhoto } from "../supabase/functions/guest-listing/handler.ts";
 
 const origin = "https://mmcauto.bg";
@@ -110,4 +110,18 @@ test("photo rejection prevents insertion; uncertain insertion has a reference an
   assert.ok(result.id);
   assert.ok(!("status" in result));
   assert.ok(!uncertain.calls.some(([label]) => label === "remove"));
+});
+
+test("only the unconfirmed, long-banned service identity can own guest listings", () => {
+  const identity = { id: ownerId, role: "authenticated", email: "guest-listings@mmcauto.invalid", banned_until: "2036-12-01T00:00:00Z", app_metadata: {} };
+  const now = Date.parse("2026-12-05T00:00:00Z");
+  assert.equal(isGuestServiceOwner(identity, ownerId, now), true);
+  for (const change of [
+    { id: "another" }, { email: "seller@example.test" }, { banned_until: null },
+    { banned_until: "2026-12-04T00:00:00Z" }, { banned_until: "bad" }, { app_metadata: { role: "admin" } },
+    { role: "service_role" }, { is_anonymous: true }, { last_sign_in_at: new Date(now).toISOString() },
+    { confirmed_at: new Date(now).toISOString() }, { email_confirmed_at: new Date(now).toISOString() },
+    { phone_confirmed_at: new Date(now).toISOString() }, { phone: "+359871234567" }
+  ]) assert.equal(isGuestServiceOwner({ ...identity, ...change }, ownerId, now), false);
+  assert.equal(isGuestServiceOwner(null, ownerId, now), false);
 });

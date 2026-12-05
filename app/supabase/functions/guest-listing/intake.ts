@@ -6,6 +6,29 @@ export const photoMime = "image/jpeg";
 export const trustedOrigins = new Set(["https://mmcauto.bg", "https://www.mmcauto.bg", "https://syu-auto.vercel.app"]);
 export const isUuid = (value: string) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 
+// Dashboard-provisioned service owner: reserved, non-deliverable mailbox and
+// unconfirmed identity in addition to the configured immutable user ID and ban.
+type OwnerIdentity = {
+  id: string;
+  role?: string;
+  email?: string;
+  phone?: string;
+  confirmed_at?: string | null;
+  email_confirmed_at?: string | null;
+  phone_confirmed_at?: string | null;
+  last_sign_in_at?: string | null;
+  is_anonymous?: boolean;
+  banned_until?: string | null;
+  app_metadata?: { role?: unknown };
+};
+
+export function isGuestServiceOwner(user: OwnerIdentity | null | undefined, ownerId: string, now = Date.now()) {
+  return !!user && user.id === ownerId && user.role === "authenticated" && user.app_metadata?.role == null
+    && user.email === "guest-listings@mmcauto.invalid" && !user.phone && !user.is_anonymous
+    && !user.confirmed_at && !user.email_confirmed_at && !user.phone_confirmed_at && !user.last_sign_in_at
+    && typeof user.banned_until === "string" && Date.parse(user.banned_until) > now;
+}
+
 const fuels = ["Бензин", "Дизел", "Хибрид", "Електрически"];
 const gearboxes = ["Ръчна", "Автоматична"];
 const bodies = ["Хечбек", "Седан", "Комби", "SUV / Джип", "Купе", "Кабрио", "Бусове"];

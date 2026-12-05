@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
 import { sanitizePhoto } from "../_shared/photo.ts";
 import { guestIntake, InvalidGuestPhoto } from "./handler.ts";
-import { isUuid, photoMime } from "./intake.ts";
+import { isGuestServiceOwner, isUuid, photoMime } from "./intake.ts";
 
 const verifyUrl = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const bucket = "car-photos";
@@ -30,8 +30,7 @@ Deno.serve(guestIntake(() => {
     },
     async validateOwner() {
       const { data: { user }, error } = await admin.auth.admin.getUserById(ownerId);
-      return !error && user?.id === ownerId && !user.is_anonymous && user.app_metadata?.guest_listing_owner === true
-        && user.app_metadata?.role !== "admin" && typeof user.banned_until === "string" && Date.parse(user.banned_until) > Date.now();
+      return !error && isGuestServiceOwner(user, ownerId);
     },
     async claimQuota(phone) {
       const utf8 = new TextEncoder();
