@@ -125,3 +125,34 @@ test("only the unconfirmed, long-banned service identity can own guest listings"
   ]) assert.equal(isGuestServiceOwner({ ...identity, ...change }, ownerId, now), false);
   assert.equal(isGuestServiceOwner(null, ownerId, now), false);
 });
+
+
+test("guest can provide email alone or both contacts, with consent for each", async () => {
+  const emailOnly = { ...input, contactPhone: "", publicPhoneConsent: false,
+    contactEmail: "Seller+cars@EXAMPLE.test", publicEmailConsent: true };
+  const backend = fixture();
+  const response = await backend.handler(request(emailOnly));
+  assert.equal(response.status, 201);
+  assert.deepEqual(backend.calls.find(([key]) => key === "quota"), ["quota", "email:seller+cars@example.test"]);
+  const row = backend.calls.find(([key]) => key === "insert")[1];
+  assert.equal(row.contact_email, "Seller+cars@example.test");
+  assert.equal(row.contact_phone, null);
+  assert.equal(row.status, "pending");
+  assert.equal(parseGuestListing({ ...emailOnly, publicEmailConsent: false }), null);
+  assert.equal(parseGuestListing({ ...emailOnly, contactEmail: "" }), null);
+  const both = parseGuestListing({ ...input, contactEmail: "seller@example.test", publicEmailConsent: true });
+  assert.equal(both.contact_phone, "+359871234567");
+  assert.equal(both.contact_email, "seller@example.test");
+  assert.equal(parseGuestListing({ ...input, contactEmail: "seller@example.test" }), null);
+});
+
+test("rejects malformed or header-injecting seller email in intake and outbound link", async () => {
+  const { sellerEmailHref } = await import("../supabase/functions/_shared/contact-email.ts");
+  for (const contactEmail of ["fake@example.test?bcc=evil@example.test",
+    "fake@example.test\r\nBcc: other@example.test", "abc@example.test,def@example.test",
+    "test%0A@example.test", "foo..bar@example.test", "a@-example.test", "a@no-domain"]) {
+    assert.equal(parseGuestListing({ ...input, contactEmail, publicEmailConsent: true }), null);
+    assert.equal(sellerEmailHref(contactEmail), null);
+  }
+  assert.equal(sellerEmailHref("Seller+cars@EXAMPLE.test"), "mailto:Seller+cars@example.test");
+});

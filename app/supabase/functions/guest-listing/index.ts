@@ -32,10 +32,10 @@ Deno.serve(guestIntake(() => {
       const { data: { user }, error } = await admin.auth.admin.getUserById(ownerId);
       return !error && isGuestServiceOwner(user, ownerId);
     },
-    async claimQuota(phone) {
+    async claimQuota(contact) {
       const utf8 = new TextEncoder();
       const hmac = await crypto.subtle.importKey("raw", utf8.encode(quotaSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-      const digest = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, utf8.encode(`guest-phone-v1:${phone}`)));
+      const digest = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, utf8.encode(contact.startsWith("email:") ? `guest-email-v1:${contact.slice(6)}` : `guest-phone-v1:${contact}`)));
       const phone_hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
       const { data, error } = await admin.rpc("claim_guest_listing_quota", { phone_hash });
       if (error) throw new Error("Guest quota unavailable");

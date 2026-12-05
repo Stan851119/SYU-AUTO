@@ -6,7 +6,7 @@ export type PendingListing = Fields & { id: string; seller_id: string; status: "
 export interface GuestListingBackend {
   ownerId: string;
   verify(token: string): Promise<unknown>;
-  claimQuota(phone: string): Promise<boolean>;
+  claimQuota(contact: string): Promise<boolean>;
   validateOwner(): Promise<boolean>;
   writePhoto(path: string, file: File): Promise<void>;
   removePhotos(paths: string[]): Promise<void>;
@@ -46,7 +46,7 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
     }
     let fields: ReturnType<typeof parseGuestListing>;
     try { fields = parseGuestListing(JSON.parse(data[0])); } catch { fields = null; }
-    if (!fields) return respond(400, { error: "Провери полетата, телефона и съгласието за публикуването му." });
+    if (!fields) return respond(400, { error: "Добави валиден телефон или имейл и потвърди кои данни могат да се публикуват." });
     if (files.length > maxPhotos || files.some(file => typeof file === "string" ||
         file.type !== photoMime || file.size < 1 || file.size > maxPhotoBytes)) {
       return respond(400, { error: "Добави до 8 подготвени JPG снимки, до 1 MB всяка." });
@@ -54,7 +54,11 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
 
     try {
       if (!await backend.validateOwner()) return unavailable();
-      if (!await backend.claimQuota(fields.contact_phone)) return respond(429, { error: "Лимитът за гост обяви е достигнат. Опитай по-късно." });
+      // Preserve the per-phone quota key for existing clients; email-only ads
+      // use a separate normalized namespace and the same global limit.
+      const quotaContact = fields.contact_phone ?? (fields.contact_email ? "email:" + fields.contact_email.toLowerCase() : null);
+      if (!quotaContact) return respond(400, { error: "Добави телефон или имейл за връзка." });
+      if (!await backend.claimQuota(quotaContact)) return respond(429, { error: "Лимитът за гост обяви е достигнат. Опитай по-късно." });
     } catch { return unavailable(); }
 
     const id = crypto.randomUUID();

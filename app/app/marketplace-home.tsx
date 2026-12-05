@@ -2,11 +2,12 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { loadActiveListing, loadActiveListings, loadListingInquiries, loadMyListings, loadPendingListings, marketplace, type InquiryRow, type ListingRow } from "../lib/marketplace";
+import { loadActiveListing, loadActiveListings, loadListingInquiries, loadMyListings, loadPendingListings, loadPublicListingEmail, marketplace, type InquiryRow, type ListingRow } from "../lib/marketplace";
 import { estimateCar, type Exterior, type Valuation } from "../lib/valuation";
 import { cityCoordinates, distanceBetweenCitiesKm } from "../lib/locations";
 import { validateListing } from "../lib/listing-validation";
 import { preparePhoto } from "../lib/prepare-photo";
+import { parseContactEmail, sellerEmailHref } from "../supabase/functions/_shared/contact-email";
 import { GuestChallenge } from "./guest-challenge";
 
 type Car = {
@@ -197,6 +198,8 @@ export default function Home() {
   const [guestToken, setGuestToken] = useState<string | null>(null);
   const [guestChallengeVersion, setGuestChallengeVersion] = useState(0);
   const [guestPhoneConsent, setGuestPhoneConsent] = useState(false);
+  const [publicEmailConsent, setPublicEmailConsent] = useState(false);
+  const [listingEmail, setListingEmail] = useState<{ id: string | number; value: string | null } | null>(null);
   const guestPosting = !!(marketplace && guestSiteKey && guestSupabase && guestPublicKey && !user && !moderationEntry);
   useEffect(() => { if (view !== "post" || !guestPosting) setGuestToken(null); }, [view, guestPosting]);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -219,7 +222,7 @@ export default function Home() {
   useEffect(() => { if (!filters.originCity && sort === "distanceAsc") setSort("newest"); }, [filters.originCity, sort]);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notice, setNotice] = useState("");
-  const [draftForm, setDraftForm] = useState({ make: "", model: "", year: "", mileage: "", price: "", fuel: "Бензин", gearbox: "Ръчна", emissionClass: "", co2GKm: "", city: "", body: "Седан", details: "", contactPhone: "" });
+  const [draftForm, setDraftForm] = useState({ make: "", model: "", year: "", mileage: "", price: "", fuel: "Бензин", gearbox: "Ръчна", emissionClass: "", co2GKm: "", city: "", body: "Седан", details: "", contactPhone: "", contactEmail: "" });
 
   useEffect(() => {
     function restoreLocation() {
@@ -319,6 +322,16 @@ export default function Home() {
     return () => { active = false; };
   }, [view, selectedId, listingsLoading, liveCars]);
 
+  useEffect(() => {
+    if (!marketplace || view !== "detail") return;
+    let active = true;
+    const id = selectedId;
+    loadPublicListingEmail(String(id)).then((value) => {
+      if (active) setListingEmail({ id, value });
+    }).catch(() => { if (active) setListingEmail({ id, value: null }); });
+    return () => { active = false; };
+  }, [selectedId, view]);
+
   const cars = useMemo(() => marketplace ? liveCars : [...drafts, ...demoCars], [liveCars, drafts]);
   const matches = useMemo(() => cars.filter((car) =>
     (!filters.make || car.make === filters.make) &&
@@ -340,6 +353,8 @@ export default function Home() {
     sort === "distanceAsc" && filters.originCity ? (distanceBetweenCitiesKm(filters.originCity, a.city) ?? Infinity) - (distanceBetweenCitiesKm(filters.originCity, b.city) ?? Infinity) : 0), [cars, filters, sort]);
 
   const selected = cars.find((car) => car.id === selectedId) || (linkedListing.id === selectedId ? linkedListing.car : null);
+  const contactMailto = selected && listingEmail?.id === selected.id ? sellerEmailHref(listingEmail.value) : null;
+  const hasContactActions = !!selected?.contactPhone || !!contactMailto || PUBLIC_ACCOUNTS;
   const detailLoading = !!marketplace && !selected && (listingsLoading || linkedListing.id !== selectedId || linkedListing.loading);
   const detailError = linkedListing.id === selectedId ? linkedListing.error : "";
   const shownCars = view === "favorites" ? cars.filter((car) => favorites.includes(car.id)) : matches;
@@ -479,10 +494,12 @@ export default function Home() {
 
   function resetListingForm() {
     setEditingListing(null);
+    setGuestPhoneConsent(false);
+    setPublicEmailConsent(false);
     setRetainedPhotos([]);
     setPhotos([]);
     setPhotoInputVersion((old) => old + 1);
-    setDraftForm({ make: "", model: "", year: "", mileage: "", price: "", fuel: "Бензин", gearbox: "Ръчна", emissionClass: "", co2GKm: "", city: "", body: "Седан", details: "", contactPhone: "" });
+    setDraftForm({ make: "", model: "", year: "", mileage: "", price: "", fuel: "Бензин", gearbox: "Ръчна", emissionClass: "", co2GKm: "", city: "", body: "Седан", details: "", contactPhone: "", contactEmail: "" });
   }
 
   async function startEditingListing(row: ListingRow) {
@@ -500,7 +517,8 @@ export default function Home() {
       setDraftForm({ make: row.make, model: row.model, year: String(row.year), mileage: String(row.mileage_km),
         price: String(row.price_eur), fuel: row.fuel, gearbox: row.gearbox, emissionClass: row.emission_class || "",
         co2GKm: row.co2_g_km == null ? "" : String(row.co2_g_km), city: row.city, body: row.body,
-        details: row.details, contactPhone: row.contact_phone || "" });
+        details: row.details, contactPhone: row.contact_phone || "", contactEmail: row.contact_email || "" });
+      setPublicEmailConsent(!!row.contact_email);
       setTimeout(() => document.getElementById("listing-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } catch { setListingError("Не успяхме да отворим обявата за редактиране. Опитай отново."); }
     finally { setBusy(false); }
@@ -511,13 +529,17 @@ export default function Home() {
     if (!guestPosting || !guestSupabase || !guestPublicKey || busy) return;
     const validationError = validateListing(draftForm);
     if (validationError) { setListingError(validationError); return; }
-    if (!guestToken || !guestPhoneConsent) {
-      setListingError("Потвърди, че телефонът ще е публичен след одобрение, и завърши проверката за сигурност.");
-      return;
-    }
+    if (!guestToken) { setListingError("Завърши проверката за сигурност."); return; }
     const contactPhone = draftForm.contactPhone.trim().replace(/[\s()-]/g, "");
-    if (!/^(?:0[0-9]{7,14}|\+[1-9][0-9]{7,14})$/.test(contactPhone)) {
-      setListingError("Въведи валиден телефон за връзка, например +359 87 123 4567."); return;
+    const contactEmail = parseContactEmail(draftForm.contactEmail);
+    if (!draftForm.contactPhone.trim() && !draftForm.contactEmail.trim()) {
+      setListingError("Добави телефон или имейл за връзка. Може и двете."); return;
+    }
+    if (draftForm.contactPhone.trim() && (!/^(?:0[0-9]{7,14}|\+[1-9][0-9]{7,14})$/.test(contactPhone) || !guestPhoneConsent)) {
+      setListingError("Въведи валиден телефон и потвърди, че може да се публикува след одобрение."); return;
+    }
+    if (draftForm.contactEmail.trim() && (!contactEmail || !publicEmailConsent)) {
+      setListingError("Въведи валиден имейл и потвърди, че може да се публикува след одобрение."); return;
     }
     setBusy(true); setNotice(""); setListingError("");
     const form = new FormData();
@@ -526,7 +548,7 @@ export default function Home() {
       mileage: Number(draftForm.mileage), price: Number(draftForm.price), city: draftForm.city,
       fuel: draftForm.fuel, gearbox: draftForm.gearbox, body: draftForm.body, details: draftForm.details,
       emissionClass: draftForm.emissionClass, co2: draftForm.co2GKm === "" ? null : Number(draftForm.co2GKm),
-      contactPhone, publicPhoneConsent: guestPhoneConsent,
+      contactPhone, publicPhoneConsent: guestPhoneConsent, contactEmail, publicEmailConsent,
     }));
     let requested = false;
     try {
@@ -548,7 +570,7 @@ export default function Home() {
         setListingError(id ? `${description} Код: ${id}` : description);
         return;
       }
-      resetListingForm(); setGuestPhoneConsent(false);
+      resetListingForm();
       setNotice(`Обявата е получена и чака одобрение. Още не е публична. Код: ${id}`);
     } catch (error) {
       setListingError(requested ? "Не успяхме да потвърдим получаването. Свържи се с нас, преди да изпращаш отново."
@@ -573,6 +595,10 @@ export default function Home() {
       setListingError("Въведи телефон с международен код, например +359 87 123 4567, или остави полето празно.");
       return;
     }
+    const contactEmail = parseContactEmail(draftForm.contactEmail);
+    if (draftForm.contactEmail.trim() && (!contactEmail || !publicEmailConsent)) {
+      setListingError("Въведи валиден имейл и потвърди, че може да се публикува след одобрение."); return;
+    }
     setBusy(true); setListingError(""); setNotice("");
     const uploadedPaths: string[] = [];
     try {
@@ -582,7 +608,7 @@ export default function Home() {
         fuel: draftForm.fuel, gearbox: draftForm.gearbox,
         emission_class: draftForm.fuel === "Електрически" ? zeroEmissions : draftForm.emissionClass || null,
         co2_g_km: draftForm.fuel === "Електрически" ? 0 : draftForm.co2GKm === "" ? null : Number(draftForm.co2GKm),
-        city: draftForm.city.trim(), body: draftForm.body, contact_phone: contactPhone || null,
+        city: draftForm.city.trim(), body: draftForm.body, contact_phone: contactPhone || null, contact_email: contactEmail,
         details: draftForm.details.trim()
       };
       let listingId = editingListing?.id;
@@ -773,6 +799,7 @@ export default function Home() {
   function SellerContactActions({ car }: { car: Car }) {
     return <div className="seller-contact-actions">
       {car.contactPhone && <a className="seller-contact-call" href={`tel:${car.contactPhone}`}><Icon name="phone" size={19} /> Обади се</a>}
+      {contactMailto && <a className="seller-contact-message" href={contactMailto}><Icon name="message" size={19} /> Имейл</a>}
       {PUBLIC_ACCOUNTS && <button type="button" className="seller-contact-message" onClick={() => document.getElementById("seller-message")?.scrollIntoView({ behavior: "smooth", block: "center" })}><Icon name="message" size={19} /> Съобщение</button>}
     </div>;
   }
@@ -833,7 +860,7 @@ export default function Home() {
 
     {view === "detail" && !selected && <main className="page-width interior"><div className="empty-state" role="status"><h1>{detailLoading ? "Зареждаме обявата…" : detailError ? "Не успяхме да заредим обявата" : "Обявата не е налична"}</h1><p>{detailLoading ? "Моля, изчакай." : detailError || "Възможно е да е свалена от продавача или адресът да е неточен."}</p><button className="primary-button" onClick={() => navigate("results")}>Към всички обяви</button></div></main>}
 
-    {view === "detail" && selected && <main className="page-width interior detail-page"><button className="back-link" onClick={() => navigate("results")}>← Обратно към обявите</button>{notice && <div className="notice">{notice}</div>}<div className="detail-layout"><div><PhotoGallery key={selected.id} photo={selected.photo} imageUrls={selected.imageUrls || (selected.imageUrl ? [selected.imageUrl] : [])} /><p className="photo-note">{selected.draft ? "Черновата използва илюстративна снимка." : marketplace ? selected.imageUrl ? "Снимка, качена от продавача." : "Все още няма добавена снимка." : "Демонстрационна обява · снимката е илюстративна."}</p></div><div className="detail-panel"><span className="section-kicker">{selected.draft ? "ЛОКАЛНА ЧЕРНОВА" : marketplace ? "ОБЯВА" : "ПРИМЕРНА ОБЯВА"}</span><h1>{selected.title}</h1><p className="detail-price">{euro(selected.price)}</p><p className="detail-city"><Icon name="pin" size={17} />{selected.city}</p>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && <section className="seller-contact"><h2>Връзка с продавача</h2><SellerContactActions car={selected} />{!selected.contactPhone && <p>Продавачът не е посочил телефон.</p>}</section>}<PriceGuide car={selected} catalog={cars} demo={!marketplace} /><div className="spec-grid"><span>Година<strong>{selected.year}</strong></span><span>Пробег<strong>{number(selected.mileage)} км</strong></span><span>Гориво<strong>{selected.fuel}</strong></span><span>Скоростна кутия<strong>{selected.gearbox}</strong></span><span>Купе<strong>{selected.body}</strong></span><span>Екологична категория<strong>{emissionClassOf(selected) || "Не е посочена"}</strong></span><span>CO₂<strong>{co2Of(selected) == null ? "Не е посочено" : `${co2Of(selected)} г/км`}</strong></span></div><button className="primary-button wide" onClick={() => toggleFavorite(selected.id)}><Icon name="heart" size={19} fill={favorites.includes(selected.id) ? "currentColor" : "none"} />{favorites.includes(selected.id) ? "Запазено в любими" : "Запази в любими"}</button><button className="compare-detail-button" onClick={async () => {
+    {view === "detail" && selected && <main className="page-width interior detail-page"><button className="back-link" onClick={() => navigate("results")}>← Обратно към обявите</button>{notice && <div className="notice">{notice}</div>}<div className="detail-layout"><div><PhotoGallery key={selected.id} photo={selected.photo} imageUrls={selected.imageUrls || (selected.imageUrl ? [selected.imageUrl] : [])} /><p className="photo-note">{selected.draft ? "Черновата използва илюстративна снимка." : marketplace ? selected.imageUrl ? "Снимка, качена от продавача." : "Все още няма добавена снимка." : "Демонстрационна обява · снимката е илюстративна."}</p></div><div className="detail-panel"><span className="section-kicker">{selected.draft ? "ЛОКАЛНА ЧЕРНОВА" : marketplace ? "ОБЯВА" : "ПРИМЕРНА ОБЯВА"}</span><h1>{selected.title}</h1><p className="detail-price">{euro(selected.price)}</p><p className="detail-city"><Icon name="pin" size={17} />{selected.city}</p>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && <section className="seller-contact"><h2>Връзка с продавача</h2><SellerContactActions car={selected} />{!hasContactActions && listingEmail?.id === selected.id && <p>Продавачът не е посочил телефон или имейл.</p>}</section>}<PriceGuide car={selected} catalog={cars} demo={!marketplace} /><div className="spec-grid"><span>Година<strong>{selected.year}</strong></span><span>Пробег<strong>{number(selected.mileage)} км</strong></span><span>Гориво<strong>{selected.fuel}</strong></span><span>Скоростна кутия<strong>{selected.gearbox}</strong></span><span>Купе<strong>{selected.body}</strong></span><span>Екологична категория<strong>{emissionClassOf(selected) || "Не е посочена"}</strong></span><span>CO₂<strong>{co2Of(selected) == null ? "Не е посочено" : `${co2Of(selected)} г/км`}</strong></span></div><button className="primary-button wide" onClick={() => toggleFavorite(selected.id)}><Icon name="heart" size={19} fill={favorites.includes(selected.id) ? "currentColor" : "none"} />{favorites.includes(selected.id) ? "Запазено в любими" : "Запази в любими"}</button><button className="compare-detail-button" onClick={async () => {
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete("view"); url.searchParams.set("listing", String(selected.id));
@@ -846,7 +873,7 @@ export default function Home() {
         : sentInquiryIds.includes(String(selected.id)) ? <p>Вече си изпратил запитване за тази обява.</p>
         : <form onSubmit={sendInquiry}><label>Съобщение до продавача<textarea required minLength={10} maxLength={2000} rows={4} value={inquiryMessage} onChange={(event) => setInquiryMessage(event.target.value)} placeholder="Здравейте, автомобилът още ли е наличен?" /></label><p>Имейлът ти ({user.email}) ще бъде показан на продавача, за да може да ти отговори.</p><button className="primary-button" type="submit" disabled={busy}>{busy ? "Изпращане…" : "Изпрати запитване"}</button></form>}
         {inquiryNotice && <p role="status" className="inquiry-notice">{inquiryNotice}</p>}
-      </section>}{!marketplace && <div className="detail-hint">Примерна обява — запитванията са достъпни за реалните обяви.</div>}</div></div>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && <div className="seller-contact-dock"><SellerContactActions car={selected} /></div>}</main>}
+      </section>}{!marketplace && <div className="detail-hint">Примерна обява — запитванията са достъпни за реалните обяви.</div>}</div></div>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && hasContactActions && <div className="seller-contact-dock"><SellerContactActions car={selected} /></div>}</main>}
 
     {view === "valuation" && <main className="page-width valuation-page">
       <section className="sell-hero" aria-labelledby="sell-title">
@@ -893,15 +920,18 @@ export default function Home() {
       {([ ["fuel", "Гориво", ["Бензин", "Дизел", "Хибрид", "Електрически"]], ["gearbox", "Скоростна кутия", ["Ръчна", "Автоматична"]], ["body", "Купе", categories] ] as const).map(([key, label, options]) => <label key={key}>{label}<select value={draftForm[key]} onChange={(e) => setDraftForm({ ...draftForm, [key]: e.target.value, ...(key === "fuel" ? { emissionClass: "", co2GKm: "" } : {}) })}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>)}
       <label>Екологична категория<select disabled={draftForm.fuel === "Електрически"} value={draftForm.fuel === "Електрически" ? zeroEmissions : draftForm.emissionClass} onChange={(e) => setDraftForm({ ...draftForm, emissionClass: e.target.value })}><option value="">Не е посочена</option>{draftForm.fuel === "Електрически" && <option>{zeroEmissions}</option>}{emissionClasses.map((value) => <option key={value}>{value}</option>)}</select></label>
       <label>CO₂ емисии при движение (г/км)<input type="number" min="0" max="1000" step="1" disabled={draftForm.fuel === "Електрически"} value={draftForm.fuel === "Електрически" ? "0" : draftForm.co2GKm} onChange={(e) => setDraftForm({ ...draftForm, co2GKm: e.target.value })} placeholder="По документи, ако е известно" /></label>
-      {marketplace && <label>{guestPosting ? "Телефон за връзка (задължителен)" : "Телефон за връзка (по желание)"}<input required={guestPosting} type="tel" inputMode="tel" autoComplete="tel" maxLength={24} placeholder="+359 87 123 4567" value={draftForm.contactPhone} onChange={(e) => setDraftForm({ ...draftForm, contactPhone: e.target.value })} /><small>Номерът ще се вижда публично в обявата само след одобрение.</small></label>}
-    </div>{marketplace && <><label className="photo-input">Описание<textarea maxLength={5000} rows={5} placeholder="Състояние, оборудване, сервизна история…" value={draftForm.details} onChange={(event) => setDraftForm({ ...draftForm, details: event.target.value })} /></label>{editingListing && <div className="existing-photos"><h3>Запазени снимки ({retainedPhotos.length})</h3>{retainedPhotos.length ? <div className="edit-photo-grid">{retainedPhotos.map((photo, index) => <div className="edit-photo" key={photo.path}>{photo.url ? <img src={photo.url} alt={`Снимка ${index + 1} на обявата`} /> : <span>Снимка {index + 1}</span>}<button type="button" disabled={busy} onClick={() => setRetainedPhotos((old) => old.filter((item) => item.path !== photo.path))} aria-label={`Премахни снимка ${index + 1}`}>Премахни</button></div>)}</div> : <p className="form-note">Няма запазени снимки. Можеш да добавиш нови по-долу.</p>}</div>}<label className="photo-input">{editingListing ? "Добави нови снимки (общо до 8, по 5 MB)" : "Снимки (до 8, по 5 MB)"}<input key={photoInputVersion} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => selectPhotos(event.target.files)} />{photos.length > 0 && <small>{photos.length} нови снимки избрани</small>}</label></>}
+      {marketplace && <><label>Телефон за връзка<input type="tel" inputMode="tel" autoComplete="tel" maxLength={24} placeholder="+359 87 123 4567" value={draftForm.contactPhone} onChange={(e) => { setGuestPhoneConsent(false); setDraftForm({ ...draftForm, contactPhone: e.target.value }); }} /></label><label>Имейл за връзка<input type="email" inputMode="email" autoComplete="email" maxLength={254} placeholder="ime@example.com" value={draftForm.contactEmail} onChange={(e) => { setPublicEmailConsent(false); setDraftForm({ ...draftForm, contactEmail: e.target.value }); }} /></label></>}
+    </div>{marketplace && <>
+      <p className="form-note">{guestPosting ? "Добави телефон или имейл за връзка. Може и двете." : "Можеш да добавиш телефон, имейл или и двете."} Данните за контакт стават публични само след одобрение.</p>
+      {guestPosting && !!draftForm.contactPhone.trim() && <label className="guest-phone-consent"><input type="checkbox" required checked={guestPhoneConsent} onChange={(event) => setGuestPhoneConsent(event.target.checked)} /> Съгласен съм телефонът ми да се публикува след одобрение.</label>}
+      {!!draftForm.contactEmail.trim() && <label className="guest-phone-consent"><input type="checkbox" required checked={publicEmailConsent} onChange={(event) => setPublicEmailConsent(event.target.checked)} /> Съгласен съм имейлът ми да се публикува след одобрение.</label>}
+      <label className="photo-input">Описание<textarea maxLength={5000} rows={5} placeholder="Състояние, оборудване, сервизна история…" value={draftForm.details} onChange={(event) => setDraftForm({ ...draftForm, details: event.target.value })} /></label>{editingListing && <div className="existing-photos"><h3>Запазени снимки ({retainedPhotos.length})</h3>{retainedPhotos.length ? <div className="edit-photo-grid">{retainedPhotos.map((photo, index) => <div className="edit-photo" key={photo.path}>{photo.url ? <img src={photo.url} alt={`Снимка ${index + 1} на обявата`} /> : <span>Снимка {index + 1}</span>}<button type="button" disabled={busy} onClick={() => setRetainedPhotos((old) => old.filter((item) => item.path !== photo.path))} aria-label={`Премахни снимка ${index + 1}`}>Премахни</button></div>)}</div> : <p className="form-note">Няма запазени снимки. Можеш да добавиш нови по-долу.</p>}</div>}<label className="photo-input">{editingListing ? "Добави нови снимки (общо до 8, по 5 MB)" : "Снимки (до 8, по 5 MB)"}<input key={photoInputVersion} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => selectPhotos(event.target.files)} />{photos.length > 0 && <small>{photos.length} нови снимки избрани</small>}</label></>}
       {guestPosting && guestSiteKey && <>
-        <label className="guest-phone-consent"><input type="checkbox" required checked={guestPhoneConsent} onChange={(event) => setGuestPhoneConsent(event.target.checked)} /> Съгласен съм телефонът ми да се публикува за връзка с купувачи, след като обявата бъде одобрена.</label>
         <GuestChallenge key={guestChallengeVersion} siteKey={guestSiteKey} onToken={setGuestToken} />
       </>}
       <button className="primary-button" type="submit" disabled={busy || (guestPosting && !guestToken)}><Icon name="plus" size={18} /> {marketplace ? busy ? "Записване…" : editingListing ? "Запази промените за преглед" : "Изпрати за преглед" : "Запази чернова"}</button><p className="form-note">{guestPosting ? "Без регистрация. Обявата и снимките не са публични, докато модератор не ги одобри." : marketplace ? "Ще виждаш състоянието на обявата си в „Моите обяви“ над формата." : "Тази версия не публикува обяви онлайн. Снимките, профилите и публичното публикуване са следваща стъпка."}</p></fieldset></form>}
       {marketplace && user?.app_metadata?.role === "admin" && <section className="account-section"><div className="account-heading"><div><span className="section-kicker">АДМИНИСТРАЦИЯ</span><h2>Чакащи обяви</h2></div></div>
-        {pendingListings.length ? <div className="account-list">{pendingListings.map((row) => <article className="account-row moderator-row" key={row.id}><PhotoGallery key={row.id} photo={0} imageUrls={row.imageUrls || []} className="moderator-gallery" /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {number(row.mileage_km)} км · {euro(row.price_eur)} · {row.city}</small><small>Продавач: {row.seller_id}</small><small>Телефон за публикуване: {row.contact_phone || "Не е посочен"}{row.contact_phone && " (непотвърден)"}</small><p>{row.details || "Няма добавено описание."}</p><div className="moderator-actions"><button disabled={busy} onClick={() => moderateListing(row.id, "active")}>Одобри</button><button disabled={busy} onClick={() => moderateListing(row.id, "archived")}>Отхвърли</button></div></div></article>)}</div> : <p className="account-empty">Няма обяви за преглед.</p>}
+        {pendingListings.length ? <div className="account-list">{pendingListings.map((row) => <article className="account-row moderator-row" key={row.id}><PhotoGallery key={row.id} photo={0} imageUrls={row.imageUrls || []} className="moderator-gallery" /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {number(row.mileage_km)} км · {euro(row.price_eur)} · {row.city}</small><small>Продавач: {row.seller_id}</small><small>Телефон за публикуване: {row.contact_phone || "Не е посочен"}{row.contact_phone && " (непотвърден)"}</small>{row.contact_email && <small>Имейл за публикуване: {row.contact_email} (непотвърден)</small>}<p>{row.details || "Няма добавено описание."}</p><div className="moderator-actions"><button disabled={busy} onClick={() => moderateListing(row.id, "active")}>Одобри</button><button disabled={busy} onClick={() => moderateListing(row.id, "archived")}>Отхвърли</button></div></div></article>)}</div> : <p className="account-empty">Няма обяви за преглед.</p>}
       </section>}
     </main>}
 
