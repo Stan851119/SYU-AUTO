@@ -220,7 +220,7 @@ export default function Home() {
         setSelectedId(marketplace ? listing : /^\d+$/.test(listing) ? Number(listing) : listing);
         setView("detail");
       } else {
-        setView(["results", "favorites", ...(PUBLIC_ACCOUNTS ? ["post"] : []), "valuation", "compare"].includes(next || "") ? next as View : "home");
+        setView(["results", "favorites", "post", "valuation", "compare"].includes(next || "") ? next as View : "home");
       }
       setMobileMenu(false);
       setNotice("");
@@ -335,7 +335,7 @@ export default function Home() {
   const comparedCars = compareIds.map((id) => cars.find((car) => car.id === id)).filter((car): car is Car => !!car);
 
   function navigate(next: View, listingId = selectedId) {
-    if (!PUBLIC_ACCOUNTS && next === "post") next = "valuation";
+
     const url = new URL(window.location.href);
     url.searchParams.delete("listing");
     url.searchParams.delete("view");
@@ -715,7 +715,7 @@ export default function Home() {
         </nav>
         <div className="header-actions">
           <button className="header-heart" onClick={() => navigate("favorites")} aria-label="Любими"><Icon name="heart" size={22} />{favorites.length > 0 && <span className="heart-count">{favorites.length}</span>}</button>
-          {PUBLIC_ACCOUNTS && <button className="post-button" onClick={() => navigate("post")}><Icon name="plus" size={18} /> Публикувай обява</button>}
+          <button className="post-button" onClick={() => navigate("post")}><Icon name="plus" size={18} /> Публикувай обява</button>
           <button className="menu-button" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Отвори менюто"><Icon name={mobileMenu ? "close" : "menu"} size={25} /></button>
         </div>
       </div>
@@ -785,12 +785,12 @@ export default function Home() {
       <button className="primary-button sell-form-submit" type="submit">Покажи ценовия ориентир <Icon name="arrow" size={18} /></button><p className="sell-form-note">Оценката не изисква вход в профил.</p></form>
       <aside className="valuation-result" aria-live="polite"><div className="sell-result-heading"><span>02 / ЦЕНОВИ ОРИЕНТИР</span><Icon name="tag" size={22} /></div>{valuation ? <><span className="section-kicker">{valuation.demo ? "ПРИМЕРНА ОЦЕНКА" : "ОРИЕНТИР ОТ АКТИВНИ ОБЯВИ"}</span><h2>{euro(valuation.low)} – {euro(valuation.high)}</h2><strong>Средна отправна точка: {euro(valuation.mid)}</strong><p>Използвани са {valuation.count} {valuation.count === 1 ? "сравнима обява" : "сравними обяви"} за {valuationForm.make} {valuationForm.model}.</p><p className="valuation-caution">{valuation.demo ? "Това е демонстрация с примерни, измислени обяви. Сумата не е пазарна оценка." : "Това са цени в обяви, не доказани продажни цени. Диапазонът е груб ориентир и не отчита техническо състояние, оборудване, история или ремонти."}</p></> : valuationSubmitted ? <><h2>Няма достатъчно сравними коли</h2><p>{marketplace ? "За реален ориентир трябват поне 3 активни обяви за същия модел, гориво и скоростна кутия, с разлика до 3 години и 60 000 км." : "В примерния каталог няма достатъчно сходен автомобил с избраното гориво и скоростна кутия."}</p></> : <><div className="sell-result-placeholder"><Icon name="tag" size={34} /></div><h2>Твоята отправна точка</h2><p>След като попълниш данните, тук ще видиш ценови диапазон от сходни обяви.</p><div className="sell-range" aria-hidden="true"><span /><span /><span /></div><p className="valuation-caution">При недостатъчно сравними автомобили ще ти кажем, вместо да показваме непотвърдена цена.</p></>}</aside></div>
       <details className="valuation-method"><summary>Как получаваме ценовия ориентир?</summary><p>Сравняваме обявени цени за същия модел, гориво и скоростна кутия, с близки година и пробег. Това е ориентир, а не гарантирана продажна цена.</p><p>Използваме начални, приблизителни корекции: до 7% за година и 1,5% за 10 000 км, с ограничение за големи разлики. Външните забележки намаляват ориентира. Предстои калибриране с реални данни.</p></details></section>
-      {PUBLIC_ACCOUNTS && <section className="sell-publish"><div><span className="section-kicker">03 / ТВОЯТА ОБЯВА</span><h2>Готов ли си за следващата стъпка?</h2><p>Добави снимки, опиши автомобила и го предложи в MMC Auto.</p></div><button className="primary-button" onClick={() => navigate("post")}>Подготви обява <Icon name="plus" size={19} /></button></section>}
+      {<section className="sell-publish"><div><span className="section-kicker">03 / ТВОЯТА ОБЯВА</span><h2>Готов ли си за следващата стъпка?</h2><p>Добави снимки, опиши автомобила и го предложи в MMC Auto.</p></div><button className="primary-button" onClick={() => navigate("post")}>Подготви обява <Icon name="plus" size={19} /></button></section>}
     </main>}
 
-    {PUBLIC_ACCOUNTS && view === "post" && <main className="page-width interior post-page"><div className="interior-heading"><span className="section-kicker">MMC AUTO</span><h1>{marketplace ? "Публикувай обява" : "Подготви обява"}</h1><p>{marketplace ? "Попълни данните и снимките. Обявата се публикува след преглед." : "Създай чернова на автомобила. Тя се пази само в този браузър и не е публична."}</p></div>
+    {view === "post" && <main className="page-width interior post-page"><div className="interior-heading"><span className="section-kicker">MMC AUTO</span><h1>{marketplace ? "Публикувай обява" : "Подготви обява"}</h1><p>{marketplace ? "Попълни данните и снимките. Обявата се публикува след преглед." : "Създай чернова на автомобила. Тя се пази само в този браузър и не е публична."}</p></div>
       {notice && <div role="status" className="notice">{notice}</div>}{listingError && <div role="alert" className="notice">{listingError}</div>}
-      {marketplace && !user && AuthForm()}
+      {marketplace && !user && (PUBLIC_ACCOUNTS ? AuthForm() : <p className="notice">Публикуването без профил предстои. За съдействие с обява <a href="/contact">свържи се с нас</a>.</p>)}
       {marketplace && user && <section className="account-section"><div className="account-heading"><div><span className="section-kicker">МОЯТ ПРОФИЛ</span><h2>Моите обяви</h2><p>{user.email}</p></div><button className="text-link" onClick={() => marketplace.auth.signOut()}>Изход</button></div>
         {myListings.length ? <div className="account-list">{myListings.map((row) => <article className="account-row" key={row.id}><CarPhoto photo={0} imageUrl={row.imageUrl} /><div><strong>{row.make} {row.model}</strong><small>{row.year} · {euro(row.price_eur)} · {row.city}</small><span className={`status-pill status-${row.status}`}>{{ draft: "Чернова", pending: "Чака одобрение", active: "Публикувана", archived: "Свалена / архивирана" }[row.status]}</span>{row.status !== "archived" && <div className="listing-actions"><button className="edit-listing" type="button" disabled={busy} onClick={() => startEditingListing(row)}>Редактирай</button><button className="remove-listing" type="button" disabled={busy} onClick={() => removeMyListing(row)}>{row.status === "active" ? "Свали обявата" : "Изтрий обявата"}</button></div>}</div></article>)}</div> : <p className="account-empty">Все още нямаш изпратени обяви.</p>}
         <div className="inbox"><h3>Запитвания за моите обяви</h3>
