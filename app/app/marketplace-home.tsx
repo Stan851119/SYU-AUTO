@@ -8,6 +8,7 @@ import { cityCoordinates, distanceBetweenCitiesKm } from "../lib/locations";
 import { validateListing } from "../lib/listing-validation";
 import { preparePhoto } from "../lib/prepare-photo";
 import { parseContactEmail, sellerEmailHref } from "../supabase/functions/_shared/contact-email";
+import { parseGuestSaleToken } from "../supabase/functions/_shared/guest-sale-token";
 import { GuestChallenge } from "./guest-challenge";
 
 type Car = {
@@ -198,6 +199,8 @@ export default function Home() {
   const [guestToken, setGuestToken] = useState<string | null>(null);
   const [guestChallengeVersion, setGuestChallengeVersion] = useState(0);
   const [guestPhoneConsent, setGuestPhoneConsent] = useState(false);
+  const [guestSaleLink, setGuestSaleLink] = useState("");
+  const [guestSaleCopy, setGuestSaleCopy] = useState("");
   const [publicEmailConsent, setPublicEmailConsent] = useState(false);
   const [listingEmail, setListingEmail] = useState<{ id: string | number; value: string | null } | null>(null);
   const guestPosting = !!(marketplace && guestSiteKey && guestSupabase && guestPublicKey && !user && !moderationEntry);
@@ -541,7 +544,7 @@ export default function Home() {
     if (draftForm.contactEmail.trim() && (!contactEmail || !publicEmailConsent)) {
       setListingError("Въведи валиден имейл и потвърди, че може да се публикува след одобрение."); return;
     }
-    setBusy(true); setNotice(""); setListingError("");
+    setBusy(true); setNotice(""); setListingError(""); setGuestSaleLink(""); setGuestSaleCopy("");
     const form = new FormData();
     form.set("listing", JSON.stringify({
       make: draftForm.make, model: draftForm.model, year: Number(draftForm.year),
@@ -571,6 +574,11 @@ export default function Home() {
         return;
       }
       resetListingForm();
+      if (parseGuestSaleToken(result?.saleToken)?.id === id) {
+        const link = new URL("/manage-listing", window.location.origin);
+        link.hash = result.saleToken;
+        setGuestSaleLink(link.toString());
+      }
       setNotice(`Обявата е получена и чака одобрение. Още не е публична. Код: ${id}`);
     } catch (error) {
       setListingError(requested ? "Не успяхме да потвърдим получаването. Свържи се с нас, преди да изпращаш отново."
@@ -914,6 +922,19 @@ export default function Home() {
             return <article key={item.id} className="inbox-item"><strong>{listing ? `${listing.make} ${listing.model}` : "Обява"}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString("bg-BG")}</time><p>{item.message}</p><a href={`mailto:${item.contact_email}`}>{item.contact_email}</a></article>;
           })}</div> : <p className="account-empty">Все още няма запитвания.</p>}
         </div>
+      </section>}
+      {guestPosting && guestSaleLink && <section className="seller-contact" aria-labelledby="guest-sale-link">
+        <h2 id="guest-sale-link">Запази личния си линк</h2>
+        <p>С него можеш да отбележиш обявата като „Продадено“ без вход. Не го публикувай и не го пращай на купувача. Няма да се показва отново след презареждане.</p>
+        <div className="guest-sale-actions">
+          <button type="button" className="primary-button" onClick={async () => {
+            try { await navigator.clipboard.writeText(guestSaleLink); setGuestSaleCopy("Линкът е копиран."); }
+            catch { setGuestSaleCopy("Не успяхме да копираме автоматично. Маркирай и копирай линка от полето."); }
+          }}>Копирай личния линк</button>
+          <a className="text-link" href={guestSaleLink} target="_blank" rel="noopener noreferrer">Управлявай обявата</a>
+        </div>
+        <input className="guest-sale-link" aria-label="Личен линк за управление" readOnly value={guestSaleLink} onFocus={(event) => event.currentTarget.select()} />
+        {guestSaleCopy && <p role="status">{guestSaleCopy}</p>}
       </section>}
       {(!marketplace || user || guestPosting) && <form id="listing-editor" className="post-form listing-editor" onSubmit={guestPosting ? sendGuestListing : marketplace ? saveLiveListing : saveDraft}><div className="editor-heading"><h2>{editingListing ? `Редактирай ${editingListing.make} ${editingListing.model}` : guestPosting ? "Нова обява без регистрация" : "Нова обява"}</h2>{editingListing && <button type="button" className="text-link" disabled={busy} onClick={() => { resetListingForm(); setListingError(""); setNotice(""); }}>Откажи редакцията</button>}</div>{editingListing && <p className="form-note">След запис обявата ще чака повторно одобрение. Дотогава няма да се вижда публично.</p>}<fieldset className="listing-fields" disabled={busy}><div className="form-grid">
       {([ ["make", "Марка", "Напр. Volkswagen"], ["model", "Модел", "Напр. Golf"], ["year", "Година", "Напр. 2020"], ["mileage", "Пробег (км)", "Напр. 85000"], ["price", "Цена (€)", "Напр. 15900"], ["city", "Град", "Напр. Бургас"] ] as const).map(([key, label, placeholder]) => <label key={key}>{label}<input required type={["year", "mileage", "price"].includes(key) ? "number" : "text"} min="0" placeholder={placeholder} value={draftForm[key]} onChange={(e) => setDraftForm({ ...draftForm, [key]: e.target.value })} /></label>)}

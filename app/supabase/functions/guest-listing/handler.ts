@@ -1,3 +1,4 @@
+import { readGuestSaleToken } from "../_shared/guest-sale-token.ts";
 import { acceptsChallenge, boundedMultipart, isUuid, maxPhotoBytes, maxPhotos, parseGuestListing, photoMime, trustedOrigins } from "./intake.ts";
 
 type Fields = NonNullable<ReturnType<typeof parseGuestListing>>;
@@ -11,6 +12,9 @@ export interface GuestListingBackend {
   writePhoto(path: string, file: File): Promise<void>;
   removePhotos(paths: string[]): Promise<void>;
   insertPending(listing: PendingListing): Promise<void>;
+  issueSaleToken(id: string): Promise<string>;
+  verifySaleToken(token: string): Promise<string | null>;
+  markListingSold(id: string): Promise<void>;
 }
 
 export function guestIntake(backendForRequest: () => GuestListingBackend | null) {
@@ -20,16 +24,28 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
     const respond = (status: number, body: object) => new Response(JSON.stringify(body), { status, headers });
     if (!trustedOrigins.has(origin)) return respond(403, { error: "Непозволен източник." });
     Object.assign(headers, {
-      "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST, PATCH, OPTIONS",
       "Access-Control-Allow-Headers": "content-type, apikey, x-turnstile-token",
     });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-    if (request.method !== "POST") return respond(405, { error: "Непозволена заявка." });
+    if (request.method !== "POST" && request.method !== "PATCH") return respond(405, { error: "Непозволена заявка." });
 
     const unavailable = () => respond(503, { error: "Изпращането без профил временно не е достъпно. Опитай по-късно." });
     let backend: GuestListingBackend | null;
     try { backend = backendForRequest(); } catch { return unavailable(); }
     if (!backend || !isUuid(backend.ownerId)) return unavailable();
+    if (request.method === "PATCH") {
+      const saleToken = await readGuestSaleToken(request);
+      const invalid = () => respond(400, { error: "Личният линк е невалиден. Използвай линка, който получи при подаване." });
+      if (!saleToken) return invalid();
+      try {
+        const listingId = await backend.verifySaleToken(saleToken);
+        if (!listingId || !isUuid(listingId)) return invalid();
+        // Return a generic, idempotent result. Never return listing or seller data.
+        await backend.markListingSold(listingId);
+        return respond(200, { status: "archived" });
+      } catch { return unavailable(); }
+    }
     const token = request.headers.get("x-turnstile-token");
     if (!token || token.length > 2048) return respond(400, { error: "Завърши проверката за сигурност." });
     try {
@@ -62,6 +78,9 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
     } catch { return unavailable(); }
 
     const id = crypto.randomUUID();
+    let saleToken: string;
+    try { saleToken = await backend.issueSaleToken(id); }
+    catch { return unavailable(); }
     const stored: string[] = [];
     // Stage only bounded, server-sanitized JPEGs inside the existing private bucket.
     for (const file of files as File[]) {
@@ -82,7 +101,7 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
       // Unreferenced objects remain private and are cleaned after checking the listing UUID.
       return respond(502, { error: "Не успяхме да потвърдим получаването. Запази кода и се свържи с нас, преди да изпращаш отново.", id });
     }
-    return respond(201, { status: "pending", id });
+    return respond(201, { status: "pending", id, saleToken });
   };
 }
 export class InvalidGuestPhoto extends Error {}
