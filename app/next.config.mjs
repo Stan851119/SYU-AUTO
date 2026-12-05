@@ -5,13 +5,15 @@ const nextConfig = {
     const supabaseOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL
       ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin : 'https://*.supabase.co';
     const websocketOrigin = supabaseOrigin.replace('https:', 'wss:');
+    const challengeOrigin = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ? " https://challenges.cloudflare.com" : "";
     const csp = [
       "default-src 'self'",
-      `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`,
+      `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}${challengeOrigin}`,
       "style-src 'self' 'unsafe-inline'",
       `img-src 'self' data: blob: ${supabaseOrigin}`,
       "font-src 'self'",
       `connect-src 'self' ${supabaseOrigin} ${websocketOrigin}`,
+      `frame-src 'self'${challengeOrigin}`,
       "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
       ...(process.env.NODE_ENV === 'production' ? ['upgrade-insecure-requests'] : []),
     ].join('; ');

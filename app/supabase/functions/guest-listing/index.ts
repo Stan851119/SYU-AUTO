@@ -1,0 +1,60 @@
+import { createClient } from "npm:@supabase/supabase-js@2.117.2";
+import { sanitizePhoto } from "../_shared/photo.ts";
+import { guestIntake, InvalidGuestPhoto } from "./handler.ts";
+import { isUuid, photoMime } from "./intake.ts";
+
+const verifyUrl = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const bucket = "car-photos";
+
+Deno.serve(guestIntake(() => {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const ownerId = Deno.env.get("GUEST_LISTING_OWNER_ID")?.toLowerCase();
+  const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY");
+  const quotaSecret = Deno.env.get("GUEST_LISTING_RATE_SECRET");
+  if (Deno.env.get("GUEST_LISTINGS_ENABLED") !== "true" || !url || !key || !ownerId ||
+      !isUuid(ownerId) || !turnstileSecret || !quotaSecret || quotaSecret.length < 32) return null;
+  const admin = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }) },
+  });
+  return {
+    ownerId,
+    async verify(token) {
+      const response = await fetch(verifyUrl, {
+        method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000),
+        body: new URLSearchParams({ secret: turnstileSecret, response: token }),
+      });
+      if (!response.ok) throw new Error("Cannot verify challenge");
+      return await response.json();
+    },
+    async validateOwner() {
+      const { data: { user }, error } = await admin.auth.admin.getUserById(ownerId);
+      return !error && user?.id === ownerId && !user.is_anonymous && user.app_metadata?.guest_listing_owner === true
+        && user.app_metadata?.role !== "admin" && typeof user.banned_until === "string" && Date.parse(user.banned_until) > Date.now();
+    },
+    async claimQuota(phone) {
+      const utf8 = new TextEncoder();
+      const hmac = await crypto.subtle.importKey("raw", utf8.encode(quotaSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const digest = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, utf8.encode(`guest-phone-v1:${phone}`)));
+      const phone_hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+      const { data, error } = await admin.rpc("claim_guest_listing_quota", { phone_hash });
+      if (error) throw new Error("Guest quota unavailable");
+      return data === true;
+    },
+    async writePhoto(path, file) {
+      let sanitized: Uint8Array<ArrayBuffer>;
+      try { sanitized = new Uint8Array(await sanitizePhoto(new Uint8Array(await file.arrayBuffer()), photoMime)); }
+      catch { throw new InvalidGuestPhoto(); }
+      const { error } = await admin.storage.from(bucket).upload(path, sanitized, { contentType: photoMime, upsert: false });
+      if (error) throw error;
+    },
+    async removePhotos(paths) {
+      if (paths.length) await admin.storage.from(bucket).remove(paths);
+    },
+    async insertPending(listing) {
+      const { error } = await admin.from("car_listings").insert(listing);
+      if (error) throw error;
+    },
+  };
+}));

@@ -259,6 +259,8 @@ button { cursor: pointer; }
 .editor-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 18px; }
 .editor-heading h2 { margin: 0; font-size: 21px; }
 .listing-fields { border: 0; padding: 0; margin: 18px 0 0; min-width: 0; }
+.listing-fields .guest-phone-consent { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0; }
+.listing-fields .guest-phone-consent input { flex: 0 0 auto; width: auto; margin: .25em 0 0; accent-color: #da1f28; }
 .existing-photos { margin-top: 22px; }
 .existing-photos h3 { font-size: 14px; color: #394454; }
 .edit-photo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; }
