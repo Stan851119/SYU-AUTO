@@ -1,9 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { loadActiveListing, loadActiveListings, loadListingInquiries, loadMyListings, loadPendingListings, loadPublicListingEmail, marketplace, type InquiryRow, type ListingRow } from "../lib/marketplace";
-import { estimateCar, type Exterior, type Valuation } from "../lib/valuation";
+import type { Exterior } from "../lib/valuation";
+import { type AutoScore, priceLevel } from "../lib/autoscore";
+import { fetchAutoScore } from "../lib/autoscore-source";
 import { cityCoordinates, distanceBetweenCitiesKm } from "../lib/locations";
 import { validateListing } from "../lib/listing-validation";
 import { preparePhoto } from "../lib/prepare-photo";
@@ -156,45 +158,27 @@ function PhotoGallery({ photo, imageUrls = [], className = "" }: { photo: number
   </div>;
 }
 
-function PriceGuide({ car, catalog, demo }: { car: Car; catalog: Car[]; demo: boolean }) {
-  const comparable = catalog.filter((item) => item.id !== car.id &&
-    item.make.trim().toLocaleLowerCase("bg") === car.make.trim().toLocaleLowerCase("bg") &&
-    item.model.trim().toLocaleLowerCase("bg") === car.model.trim().toLocaleLowerCase("bg") &&
-    item.fuel === car.fuel && item.gearbox === car.gearbox &&
-    Math.abs(item.year - car.year) <= 3 && Math.abs(item.mileage - car.mileage) <= 60_000);
-  const guide = estimateCar({ make: car.make, model: car.model, year: car.year,
-    mileage: car.mileage, exterior: "normal" }, comparable, false);
-  if (!guide) return <section className="price-guide" aria-label="Ориентир за цената">
-    <strong>Ориентир за цената</strong>
-    <p>Ще покажем сравнение, когато има поне 3 сходни обяви за този модел.</p>
-  </section>;
-  const ratio = car.price / guide.mid;
-  const level = ratio < 0.9 ? "Изгодна цена" : ratio > 1.1 ? "Над ориентира" : "Близка до средната";
-  const color = ratio < 0.9 ? "#17734a" : ratio > 1.1 ? "#b75235" : "#28754b";
-  const needleAngle = Math.max(-82, Math.min(82, (ratio - 1) * 300));
-  const arc = (start: number, end: number) => {
-    const point = (degrees: number) => ({ x: 120 + 96 * Math.cos(degrees * Math.PI / 180), y: 116 + 96 * Math.sin(degrees * Math.PI / 180) });
-    const from = point(start);
-    const to = point(end);
-    return `M ${from.x} ${from.y} A 96 96 0 0 1 ${to.x} ${to.y}`;
-  };
-  return <section className="price-guide" aria-label="Ориентир за цената">
-    <strong>Ориентир за цената</strong>
-    <div className="price-guide-summary">
-      <div><b>{euro(car.price)}</b><p>Обявена цена</p></div>
-      <div className="price-guide-gauge" role="img" aria-label={`${level}: ${euro(car.price)} при ориентир ${euro(guide.mid)}`}>
-        <svg viewBox="0 0 240 125" aria-hidden="true" focusable="false">
-          <path d={arc(180, 222)} stroke="#83d5a2" />
-          <path d={arc(225, 267)} stroke="#2c8550" />
-          <path d={arc(270, 312)} stroke="#f0c663" />
-          <path d={arc(315, 360)} stroke="#ef9b6c" />
-          <g transform={`rotate(${needleAngle} 120 116)`}><path className="price-guide-needle" d="M120 30 L113 110 Q113 119 120 119 Q127 119 127 110 Z" /></g>
-        </svg>
-        <span className="price-guide-verdict" style={{ backgroundColor: color }}>{level}</span>
-      </div>
-    </div>
-    <p>Ориентир: {euro(guide.mid)} · приблизителен диапазон {euro(guide.low)} – {euro(guide.high)}.</p>
-    <small>Сравнени са {guide.count} {demo ? "примерни" : "активни"} обяви за същия модел, гориво и скоростна кутия с близки година и пробег. Това са обявени, а не продажни цени; оборудването и техническото състояние не са отчетени.</small>
+function PriceGuide({ car, demo }: { car: Car; demo: boolean }) {
+  const [result, setResult] = useState<{ score: AutoScore | null; error?: boolean } | null>(null);
+  useEffect(() => {
+    let active = true;
+    setResult(null);
+    if (demo || car.draft || car.pending) { setResult({ score: null }); return; }
+    fetchAutoScore({ make: car.make, model: car.model, year: car.year, mileage: car.mileage,
+      fuel: car.fuel, gearbox: car.gearbox, excludeId: String(car.id) })
+      .then(score => { if (active) setResult({ score }); })
+      .catch(() => { if (active) setResult({ score: null, error: true }); });
+    return () => { active = false; };
+  }, [car.id, car.make, car.model, car.year, car.mileage, car.fuel, car.gearbox, car.draft, car.pending, demo]);
+  const score = result?.score;
+  return <section className="price-guide" aria-label="MMC AutoScore AI" aria-live="polite">
+    <strong>MMC AutoScore AI · Ценови индикатор</strong>
+    {!result ? <p>Проверяваме сходни обяви…</p> : !score ? <p>{result.error ? "Данните временно не са достъпни." : "Няма достатъчно надеждни сравними обяви."}</p> : <>
+      <p className="price-guide-verdict" style={{ backgroundColor: car.price < score.low ? "#17734a" : car.price > score.high ? "#a93630" : "#755b21", color: "white" }}>{priceLevel(car.price, score)}</p>
+      <p>Медиана: {euro(score.mid)} · Диапазон: {euro(score.low)} – {euro(score.high)}</p>
+      <small>{score.count} активни сходни обяви в MMC AUTO · Надеждност: {score.confidence === "moderate" ? "умерена" : "ограничена"}. Обявени, не продажни цени. Не е техническа проверка.</small>
+    </>}
+    <p><a href="/ai-ocenka">Безплатна оценка на автомобил</a></p>
   </section>;
 }
 
@@ -203,8 +187,8 @@ const guestSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 const guestSupabase = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const guestPublicKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-export default function Home() {
-  const [view, setView] = useState<View>("home");
+export default function Home({ initialView = "home" }: { initialView?: View } = {}) {
+  const [view, setView] = useState<View>(initialView);
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [advanced, setAdvanced] = useState(false);
   const [selectedId, setSelectedId] = useState<number | string>(1);
@@ -240,7 +224,10 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [listingError, setListingError] = useState("");
   const [valuationForm, setValuationForm] = useState<{ make: string; model: string; year: string; mileage: string; fuel: string; gearbox: string; exterior: Exterior }>({ make: "", model: "", year: "", mileage: "", fuel: "", gearbox: "", exterior: "normal" });
-  const [valuation, setValuation] = useState<Valuation | null>(null);
+  const [valuation, setValuation] = useState<AutoScore | null>(null);
+  const [valuationBusy, setValuationBusy] = useState(false);
+  const [valuationError, setValuationError] = useState(false);
+  const valuationRequest = useRef(0);
   const [valuationSubmitted, setValuationSubmitted] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantInput, setAssistantInput] = useState("");
@@ -258,7 +245,7 @@ export default function Home() {
     function restoreLocation() {
       const params = new URLSearchParams(window.location.search);
       const listing = params.get("listing");
-      const next = params.get("view");
+      const next = window.location.pathname === "/ai-ocenka" ? "valuation" : params.get("view");
       if (next === "results") setFilters((old) => ({
         ...old,
         fuel: params.get("fuel") === "ev" ? electricFuel : old.fuel === electricFuel ? "" : old.fuel,
@@ -404,8 +391,9 @@ export default function Home() {
     url.searchParams.delete("fuel");
     url.searchParams.delete("admin");
     setModerationEntry(false);
+    url.pathname = next === "valuation" ? "/ai-ocenka" : "/";
     if (next === "detail") url.searchParams.set("listing", String(listingId));
-    else if (next !== "home") url.searchParams.set("view", next);
+    else if (next !== "home" && next !== "valuation") url.searchParams.set("view", next);
     if (next === "results" && searchFuel === electricFuel) url.searchParams.set("fuel", "ev");
     if (url.href !== window.location.href) window.history.pushState(null, "", url);
     setView(next);
@@ -783,16 +771,17 @@ export default function Home() {
     setNotice("Черновата е запазена само в този браузър. За публични обяви ще добавим профили и база данни.");
   }
 
-  function valueCar(event: FormEvent) {
+  async function valueCar(event: FormEvent) {
     event.preventDefault();
-    const result = estimateCar({ make: valuationForm.make.trim(), model: valuationForm.model.trim(),
-      year: Number(valuationForm.year), mileage: Number(valuationForm.mileage), exterior: valuationForm.exterior }, cars.filter((car) =>
-        !car.draft && !car.pending &&
-        car.fuel === valuationForm.fuel && car.gearbox === valuationForm.gearbox &&
-        Math.abs(car.year - Number(valuationForm.year)) <= 3 &&
-        Math.abs(car.mileage - Number(valuationForm.mileage)) <= 60_000), !marketplace);
-    setValuation(result);
-    setValuationSubmitted(true);
+    const request = ++valuationRequest.current;
+    setValuation(null); setValuationBusy(true); setValuationError(false); setValuationSubmitted(false);
+    try {
+      const result = await fetchAutoScore({ make: valuationForm.make, model: valuationForm.model,
+        year: Number(valuationForm.year), mileage: Number(valuationForm.mileage),
+        fuel: valuationForm.fuel, gearbox: valuationForm.gearbox });
+      if (request === valuationRequest.current) { setValuation(result); setValuationSubmitted(true); }
+    } catch { if (request === valuationRequest.current) setValuationError(true); }
+    finally { if (request === valuationRequest.current) setValuationBusy(false); }
   }
 
   function localAssistantReply(question: string) {
@@ -872,7 +861,7 @@ export default function Home() {
             navigate("results");
             requestAnimationFrame(() => { const panel = document.getElementById("saved-searches-panel"); panel?.focus({ preventScroll: true }); panel?.scrollIntoView({ block: "start" }); });
           }}>Запазени търсения</button>
-          <button className={view === "valuation" ? "active" : ""} onClick={() => navigate("valuation")}>Оцени и продай</button>
+          <button className={view === "valuation" ? "active" : ""} onClick={() => navigate("valuation")}>AI оценка на автомобил</button>
           <button className={view === "favorites" ? "active" : ""} onClick={() => navigate("favorites")}>Любими {favorites.length > 0 && <span className="nav-count">{favorites.length}</span>}</button>
           <button className={view === "compare" ? "active" : ""} onClick={() => navigate("compare")}>Сравни {comparedCars.length > 0 && <span className="nav-count">{comparedCars.length}</span>}</button>
           {PUBLIC_ACCOUNTS && (user ? <button className={view === "post" ? "active" : ""} onClick={() => navigate("post")}>Моите обяви</button> : <>
@@ -898,7 +887,7 @@ export default function Home() {
       </div></div></section>
       <div className="home-search page-width" id="search" tabIndex={-1}><div className="ev-shortcut-row"><a href="/?view=results&fuel=ev" className="ev-shortcut">Електромобили <Icon name="arrow" size={17} /></a></div>{SearchForm()}</div>
       <main className="page-width home-content">
-        <section className="valuation-promo"><div><span className="section-kicker">ОЦЕНИ И ПРОДАЙ</span><h2>Твоята кола. Следващата стъпка.</h2><p>Провери ценовия ориентир и подготви своята обява.</p></div><button className="primary-button" onClick={() => navigate("valuation")}>Започни сега <Icon name="arrow" size={17} /></button></section>
+        <section className="valuation-promo"><div><span className="section-kicker">ОЦЕНИ И ПРОДАЙ</span><h2>Твоята кола. Следващата стъпка.</h2><p>Провери ценовия ориентир и подготви своята обява.</p></div><button className="primary-button" onClick={() => navigate("valuation")}>AI оценка на автомобил <Icon name="arrow" size={17} /></button></section>
         <div className="section-head listings-head"><div><span className="section-kicker">ПЪРВА ВЕРСИЯ</span><h2>{marketplace ? "Последни обяви" : "Примерни обяви"}</h2><p>{marketplace ? "Обявите се показват след преглед." : "Данните и снимките тук са демонстрационни."}</p></div><button className="text-link" onClick={() => { setFilters(initialFilters); navigate("results", selectedId, ""); }}>Виж всички <Icon name="arrow" size={17} /></button></div>
         {cars.length ? <div className="cards-grid">{cars.slice(0, 4).map((car) => <CarCard car={car} key={car.id} />)}</div> : <div className="empty-state"><Icon name="car" size={36} /><h2>Очакваме първите обяви</h2><p>Публикуваните след преглед автомобили ще се появят тук.</p></div>}
         {listingError && <p role="alert" className="notice">{listingError}</p>}<nav className="benefits" aria-label="Бързи връзки">
@@ -925,7 +914,7 @@ export default function Home() {
 
     {view === "detail" && !selected && <main className="page-width interior"><div className="empty-state" role="status"><h1>{detailLoading ? "Зареждаме обявата…" : detailError ? "Не успяхме да заредим обявата" : "Обявата не е налична"}</h1><p>{detailLoading ? "Моля, изчакай." : detailError || "Възможно е да е свалена от продавача или адресът да е неточен."}</p><button className="primary-button" onClick={() => navigate("results")}>Към всички обяви</button></div></main>}
 
-    {view === "detail" && selected && <main className="page-width interior detail-page"><button className="back-link" onClick={() => navigate("results")}>← Обратно към обявите</button>{notice && <div className="notice">{notice}</div>}<div className="detail-layout"><div><PhotoGallery key={selected.id} photo={selected.photo} imageUrls={selected.imageUrls || (selected.imageUrl ? [selected.imageUrl] : [])} /><p className="photo-note">{selected.draft ? "Черновата използва илюстративна снимка." : marketplace ? selected.imageUrl ? "Снимка, качена от продавача." : "Все още няма добавена снимка." : "Демонстрационна обява · снимката е илюстративна."}</p></div><div className="detail-panel"><span className="section-kicker">{selected.draft ? "ЛОКАЛНА ЧЕРНОВА" : marketplace ? "ОБЯВА" : "ПРИМЕРНА ОБЯВА"}</span><h1>{selected.title}</h1><p className="detail-price">{euro(selected.price)}</p><p className="detail-city"><Icon name="pin" size={17} />{selected.city}</p>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && <section className="seller-contact"><h2>Връзка с продавача</h2><SellerContactActions car={selected} />{!hasContactActions && listingEmail?.id === selected.id && <p>Продавачът не е посочил телефон или имейл.</p>}</section>}<PriceGuide car={selected} catalog={cars} demo={!marketplace} /><EvBatteryDetails car={selected} /><div className="spec-grid"><span>Година<strong>{selected.year}</strong></span><span>Пробег<strong>{number(selected.mileage)} км</strong></span><span>Гориво<strong>{selected.fuel}</strong></span><span>Скоростна кутия<strong>{selected.gearbox}</strong></span><span>Купе<strong>{selected.body}</strong></span><span>Екологична категория<strong>{emissionClassOf(selected) || "Не е посочена"}</strong></span><span>CO₂<strong>{co2Of(selected) == null ? "Не е посочено" : `${co2Of(selected)} г/км`}</strong></span></div><button className="primary-button wide" onClick={() => toggleFavorite(selected.id)}><Icon name="heart" size={19} fill={favorites.includes(selected.id) ? "currentColor" : "none"} />{favorites.includes(selected.id) ? "Запазено в любими" : "Запази в любими"}</button><button className="compare-detail-button" onClick={async () => {
+    {view === "detail" && selected && <main className="page-width interior detail-page"><button className="back-link" onClick={() => navigate("results")}>← Обратно към обявите</button>{notice && <div className="notice">{notice}</div>}<div className="detail-layout"><div><PhotoGallery key={selected.id} photo={selected.photo} imageUrls={selected.imageUrls || (selected.imageUrl ? [selected.imageUrl] : [])} /><p className="photo-note">{selected.draft ? "Черновата използва илюстративна снимка." : marketplace ? selected.imageUrl ? "Снимка, качена от продавача." : "Все още няма добавена снимка." : "Демонстрационна обява · снимката е илюстративна."}</p></div><div className="detail-panel"><span className="section-kicker">{selected.draft ? "ЛОКАЛНА ЧЕРНОВА" : marketplace ? "ОБЯВА" : "ПРИМЕРНА ОБЯВА"}</span><h1>{selected.title}</h1><p className="detail-price">{euro(selected.price)}</p><p className="detail-city"><Icon name="pin" size={17} />{selected.city}</p>{marketplace && !selected.draft && (!user || user.id !== selected.sellerId) && <section className="seller-contact"><h2>Връзка с продавача</h2><SellerContactActions car={selected} />{!hasContactActions && listingEmail?.id === selected.id && <p>Продавачът не е посочил телефон или имейл.</p>}</section>}<PriceGuide key={selected.id} car={selected} demo={!marketplace} /><EvBatteryDetails car={selected} /><div className="spec-grid"><span>Година<strong>{selected.year}</strong></span><span>Пробег<strong>{number(selected.mileage)} км</strong></span><span>Гориво<strong>{selected.fuel}</strong></span><span>Скоростна кутия<strong>{selected.gearbox}</strong></span><span>Купе<strong>{selected.body}</strong></span><span>Екологична категория<strong>{emissionClassOf(selected) || "Не е посочена"}</strong></span><span>CO₂<strong>{co2Of(selected) == null ? "Не е посочено" : `${co2Of(selected)} г/км`}</strong></span></div><button className="primary-button wide" onClick={() => toggleFavorite(selected.id)}><Icon name="heart" size={19} fill={favorites.includes(selected.id) ? "currentColor" : "none"} />{favorites.includes(selected.id) ? "Запазено в любими" : "Запази в любими"}</button><button className="compare-detail-button" onClick={async () => {
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete("view"); url.searchParams.set("listing", String(selected.id));
@@ -942,22 +931,22 @@ export default function Home() {
 
     {view === "valuation" && <main className="page-width valuation-page">
       <section className="sell-hero" aria-labelledby="sell-title">
-        <div className="sell-hero-copy"><span className="section-kicker">MMC AUTO · ОЦЕНИ И ПРОДАЙ</span><h1 id="sell-title">Колко струва<br /><span>твоята кола?</span></h1><p>Разбери откъде да започнеш.<br />Подготви обявата си с увереност.</p><button className="primary-button sell-start" onClick={() => document.getElementById("valuation-details")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Започни оценката <Icon name="arrow" size={20} /></button><div className="sell-benefits"><span><Icon name="shield" size={18} /> Без регистрация за оценката</span><span><Icon name="tag" size={18} /> Ти определяш цената</span></div></div>
+        <div className="sell-hero-copy"><span className="section-kicker">MMC AUTOSCORE AI · БЕЗПЛАТНО</span><h1 id="sell-title">Колко струва<br /><span>твоята кола?</span></h1><p>Разбери откъде да започнеш.<br />Подготви обявата си с увереност.</p><button className="primary-button sell-start" onClick={() => document.getElementById("valuation-details")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Започни оценката <Icon name="arrow" size={20} /></button><div className="sell-benefits"><span><Icon name="shield" size={18} /> Без регистрация за оценката</span><span><Icon name="tag" size={18} /> Ти определяш цената</span></div></div>
         <div className="sell-hero-visual" aria-hidden="true"><span className="sell-visual-label">ГОТОВА ЗА СЛЕДВАЩАТА СИ ИСТОРИЯ</span><div className="sell-car-orbit"><img src="/category-sedan.webp" alt="" /></div><div className="sell-visual-card"><span className="sell-visual-icon"><Icon name="car" size={24} /></span><div><small>ТВОЯТ АВТОМОБИЛ</small><strong>От оценката до обявата</strong></div><Icon name="arrow" size={22} /></div></div>
       </section>
       <section className="sell-process" aria-labelledby="sell-process-title"><div className="sell-section-heading"><span className="section-kicker">КАК РАБОТИ</span><h2 id="sell-process-title">Три стъпки към твоята обява</h2></div><ol className="sell-steps"><li><span className="sell-step-number">01</span><Icon name="car" size={25} /><h3>Разкажи за колата</h3><p>Марка, модел, година и пробег. Започни с най-важното.</p></li><li><span className="sell-step-number">02</span><Icon name="tag" size={25} /><h3>Виж ценовия ориентир</h3><p>Диапазон от сходни обяви, когато има достатъчно данни.</p></li><li><span className="sell-step-number">03</span><Icon name="plus" size={25} /><h3>Подготви обявата</h3><p>Добави снимки и описание. Изпрати я за преглед.</p></li></ol></section>
       <section id="valuation-details" className="sell-details" aria-labelledby="valuation-details-title"><div className="sell-section-heading"><span className="section-kicker">ДА ЗАПОЧВАМЕ</span><h2 id="valuation-details-title">Кой автомобил продаваш?</h2><p>Попълни данните ръчно, за да потърсим сходни обяви.</p></div>
       <div className="valuation-layout"><form className="post-form valuation-form" onSubmit={valueCar}><div className="sell-form-heading"><span>01 / ДАННИ ЗА АВТОМОБИЛА</span><Icon name="car" size={22} /></div><div className="form-grid">
-        <label>Марка<input required list="valuation-makes" value={valuationForm.make} onChange={(event) => { setValuationForm({ ...valuationForm, make: event.target.value, model: "" }); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Toyota" /><datalist id="valuation-makes">{makes.map((make) => <option key={make} value={make} />)}</datalist></label>
-        <label>Модел<input required list="valuation-models" value={valuationForm.model} onChange={(event) => { setValuationForm({ ...valuationForm, model: event.target.value }); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Corolla" /><datalist id="valuation-models">{[...new Set(cars.filter((car) => car.make.toLocaleLowerCase("bg") === valuationForm.make.toLocaleLowerCase("bg")).map((car) => car.model))].map((model) => <option key={model} value={model} />)}</datalist></label>
-        <label>Година<input required type="number" min="1980" max={new Date().getFullYear() + 1} value={valuationForm.year} onChange={(event) => { setValuationForm({ ...valuationForm, year: event.target.value }); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. 2020" /></label>
-        <label>Пробег (км)<input required type="number" min="0" max="1000000" value={valuationForm.mileage} onChange={(event) => { setValuationForm({ ...valuationForm, mileage: event.target.value }); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. 85000" /></label>
-        <label>Гориво<select required value={valuationForm.fuel} onChange={(event) => { setValuationForm({ ...valuationForm, fuel: event.target.value }); setValuationSubmitted(false); setValuation(null); }}><option value="">Избери гориво</option>{["Бензин", "Дизел", "Хибрид", "Електрически"].map((fuel) => <option key={fuel}>{fuel}</option>)}</select></label>
-        <label>Скоростна кутия<select required value={valuationForm.gearbox} onChange={(event) => { setValuationForm({ ...valuationForm, gearbox: event.target.value }); setValuationSubmitted(false); setValuation(null); }}><option value="">Избери скоростна кутия</option>{["Ръчна", "Автоматична"].map((gearbox) => <option key={gearbox}>{gearbox}</option>)}</select></label>
-      </div><label className="valuation-condition">Външно състояние<select value={valuationForm.exterior} onChange={(event) => { setValuationForm({ ...valuationForm, exterior: event.target.value as Exterior }); setValuationSubmitted(false); setValuation(null); }}>{(Object.entries(exteriorLabels) as [Exterior, string][]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-      <button className="primary-button sell-form-submit" type="submit">Покажи ценовия ориентир <Icon name="arrow" size={18} /></button><p className="sell-form-note">Оценката не изисква вход в профил.</p></form>
-      <aside className="valuation-result" aria-live="polite"><div className="sell-result-heading"><span>02 / ЦЕНОВИ ОРИЕНТИР</span><Icon name="tag" size={22} /></div>{valuation ? <><span className="section-kicker">{valuation.demo ? "ПРИМЕРНА ОЦЕНКА" : "ОРИЕНТИР ОТ АКТИВНИ ОБЯВИ"}</span><h2>{euro(valuation.low)} – {euro(valuation.high)}</h2><strong>Средна отправна точка: {euro(valuation.mid)}</strong><p>Използвани са {valuation.count} {valuation.count === 1 ? "сравнима обява" : "сравними обяви"} за {valuationForm.make} {valuationForm.model}.</p><p className="valuation-caution">{valuation.demo ? "Това е демонстрация с примерни, измислени обяви. Сумата не е пазарна оценка." : "Това са цени в обяви, не доказани продажни цени. Диапазонът е груб ориентир и не отчита техническо състояние, оборудване, история или ремонти."}</p></> : valuationSubmitted ? <><h2>Няма достатъчно сравними коли</h2><p>{marketplace ? "За реален ориентир трябват поне 3 активни обяви за същия модел, гориво и скоростна кутия, с разлика до 3 години и 60 000 км." : "В примерния каталог няма достатъчно сходен автомобил с избраното гориво и скоростна кутия."}</p></> : <><div className="sell-result-placeholder"><Icon name="tag" size={34} /></div><h2>Твоята отправна точка</h2><p>След като попълниш данните, тук ще видиш ценови диапазон от сходни обяви.</p><div className="sell-range" aria-hidden="true"><span /><span /><span /></div><p className="valuation-caution">При недостатъчно сравними автомобили ще ти кажем, вместо да показваме непотвърдена цена.</p></>}</aside></div>
-      <details className="valuation-method"><summary>Как получаваме ценовия ориентир?</summary><p>Сравняваме обявени цени за същия модел, гориво и скоростна кутия, с близки година и пробег. Това е ориентир, а не гарантирана продажна цена.</p><p>Използваме начални, приблизителни корекции: до 7% за година и 1,5% за 10 000 км, с ограничение за големи разлики. Външните забележки намаляват ориентира. Предстои калибриране с реални данни.</p></details></section>
+        <label>Марка<input required list="valuation-makes" value={valuationForm.make} onChange={(event) => { setValuationForm({ ...valuationForm, make: event.target.value, model: "" }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Toyota" /><datalist id="valuation-makes">{makes.map((make) => <option key={make} value={make} />)}</datalist></label>
+        <label>Модел<input required list="valuation-models" value={valuationForm.model} onChange={(event) => { setValuationForm({ ...valuationForm, model: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Corolla" /><datalist id="valuation-models">{[...new Set(cars.filter((car) => car.make.toLocaleLowerCase("bg") === valuationForm.make.toLocaleLowerCase("bg")).map((car) => car.model))].map((model) => <option key={model} value={model} />)}</datalist></label>
+        <label>Година<input required type="number" min="1980" max={new Date().getFullYear() + 1} value={valuationForm.year} onChange={(event) => { setValuationForm({ ...valuationForm, year: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. 2020" /></label>
+        <label>Пробег (км)<input required type="number" min="0" max="1000000" value={valuationForm.mileage} onChange={(event) => { setValuationForm({ ...valuationForm, mileage: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. 85000" /></label>
+        <label>Гориво<select required value={valuationForm.fuel} onChange={(event) => { setValuationForm({ ...valuationForm, fuel: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }}><option value="">Избери гориво</option>{["Бензин", "Дизел", "Хибрид", "Електрически"].map((fuel) => <option key={fuel}>{fuel}</option>)}</select></label>
+        <label>Скоростна кутия<select required value={valuationForm.gearbox} onChange={(event) => { setValuationForm({ ...valuationForm, gearbox: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }}><option value="">Избери скоростна кутия</option>{["Ръчна", "Автоматична"].map((gearbox) => <option key={gearbox}>{gearbox}</option>)}</select></label>
+      </div><label className="valuation-condition">Външно състояние (не влияе на ориентира)<select value={valuationForm.exterior} onChange={(event) => { setValuationForm({ ...valuationForm, exterior: event.target.value as Exterior }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }}>{(Object.entries(exteriorLabels) as [Exterior, string][]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <button className="primary-button sell-form-submit" type="submit" disabled={valuationBusy}>{valuationBusy ? "Проверяваме…" : "Покажи ценовия ориентир"} <Icon name="arrow" size={18} /></button><p className="sell-form-note">Оценката не изисква вход в профил.</p></form>
+      <aside className="valuation-result" aria-live="polite"><div className="sell-result-heading"><span>02 / MMC AUTOSCORE AI</span><Icon name="tag" size={22} /></div>{valuationBusy ? <p>Проверяваме актуалните обяви…</p> : valuationError ? <><h2>Временно недостъпно</h2><p>Опитай отново по-късно.</p></> : valuation ? <><span className="section-kicker">ОРИЕНТИР ОТ MMC AUTO</span><h2>{euro(valuation.low)} – {euro(valuation.high)}</h2><strong>Препоръчителен ориентир: {euro(valuation.mid)}</strong><p>{valuation.count} сравними активни обяви · Надеждност: {valuation.confidence === "moderate" ? "умерена" : "ограничена"}.</p><p>Проверено: {new Date(valuation.asOf).toLocaleDateString("bg-BG")}</p><p className="valuation-caution">Обявени, а не реално платени цени. Не отчита оборудване, техническо състояние, външни забележки или история. Ти определяш продажната цена.</p></> : valuationSubmitted ? <><h2>Няма достатъчно надеждни данни</h2><p>Не показваме измислена цена. Необходими са поне 5 различни сходни актуални обяви.</p></> : <><h2>Твоята отправна точка</h2><p>Попълни данните за автомобила. Сравняваме само актуални активни обяви в MMC AUTO.</p></>}</aside></div>
+      <details className="valuation-method"><summary>Как работи MMC AutoScore AI?</summary><p>Използваме медиана и средните 50% от обявените цени за същия модел, гориво и скоростна кутия, до 2 години и 40 000 км разлика, обновени през последните 90 дни. Повтарящи се комбинации се изключват. При малко данни или твърде разпръснати цени няма оценка.</p><p>Името AutoScore AI обозначава услугата; текущият ценови модел е статистически, не генеративен AI. Не използваме външни пазари или потвърдени продажни цени засега. Външното състояние е за информация и не променя оценката.</p></details></section>
       {<section className="sell-publish"><div><span className="section-kicker">03 / ТВОЯТА ОБЯВА</span><h2>Готов ли си за следващата стъпка?</h2><p>Добави снимки, опиши автомобила и го предложи в MMC Auto.</p></div><button className="primary-button" onClick={() => navigate("post")}>Подготви обява <Icon name="plus" size={19} /></button></section>}
     </main>}
 
@@ -1014,7 +1003,7 @@ export default function Home() {
       {marketplace && user?.app_metadata?.role === "admin" && <ModerationReports key={user.id} />}
     </main>}
 
-    <footer className="site-footer"><div className="page-width footer-inner"><div><strong><em>MMC</em> AUTO</strong><p>Автомобили в България.</p></div><div><button onClick={() => navigate("home")}>Начало</button><button onClick={() => { setFilters(initialFilters); navigate("results", selectedId, ""); }}>Обяви</button><button onClick={() => navigate("valuation")}>Оцени и продай</button>{PUBLIC_ACCOUNTS && <button onClick={() => navigate("post")}>Моят профил</button>}<a href="/contact">Контакти</a></div><small>© 2026 MMC AUTO</small></div><section className="page-width footer-social" aria-labelledby="footer-social-title"><h2 id="footer-social-title">Следвай ни</h2><p>MMC Auto и в социалните мрежи.</p><div className="footer-social-links">{socialProfiles.map((profile) => <div className="footer-social-item" key={profile.name}>{profile.href ? <a className="footer-social-icon" href={profile.href} target="_blank" rel="noopener noreferrer" aria-label={`Следвай MMC Auto в ${profile.name}`}><SocialIcon name={profile.icon} /></a> : <span className="footer-social-icon social-coming-soon" title="Официалният профил предстои"><SocialIcon name={profile.icon} /></span>}<span>{profile.name}</span></div>)}</div>{!socialProfiles.some((profile) => profile.href) && <small className="footer-social-note">Линковете към официалните ни профили предстоят.</small>}</section></footer>
+    <footer className="site-footer"><div className="page-width footer-inner"><div><strong><em>MMC</em> AUTO</strong><p>Автомобили в България.</p></div><div><button onClick={() => navigate("home")}>Начало</button><button onClick={() => { setFilters(initialFilters); navigate("results", selectedId, ""); }}>Обяви</button><button onClick={() => navigate("valuation")}>AI оценка на автомобил</button>{PUBLIC_ACCOUNTS && <button onClick={() => navigate("post")}>Моят профил</button>}<a href="/contact">Контакти</a></div><small>© 2026 MMC AUTO</small></div><section className="page-width footer-social" aria-labelledby="footer-social-title"><h2 id="footer-social-title">Следвай ни</h2><p>MMC Auto и в социалните мрежи.</p><div className="footer-social-links">{socialProfiles.map((profile) => <div className="footer-social-item" key={profile.name}>{profile.href ? <a className="footer-social-icon" href={profile.href} target="_blank" rel="noopener noreferrer" aria-label={`Следвай MMC Auto в ${profile.name}`}><SocialIcon name={profile.icon} /></a> : <span className="footer-social-icon social-coming-soon" title="Официалният профил предстои"><SocialIcon name={profile.icon} /></span>}<span>{profile.name}</span></div>)}</div>{!socialProfiles.some((profile) => profile.href) && <small className="footer-social-note">Линковете към официалните ни профили предстоят.</small>}</section></footer>
     {comparedCars.length > 0 && view !== "compare" && <div className="compare-bar" role="status"><div><strong>{comparedCars.length} / 3 автомобила</strong><span>{comparedCars.length < 2 ? "Добави още един за сравнение" : comparedCars.map((car) => car.make + " " + car.model).join(" · ")}</span></div><button onClick={() => navigate("compare")} disabled={comparedCars.length < 2}>Сравни сега <Icon name="arrow" size={16} /></button>{notice && <p>{notice}</p>}</div>}
     <button className="assistant-launch" onClick={() => setAssistantOpen((old) => !old)} aria-label={assistantOpen ? "Затвори асистента" : "Отвори асистента"}><Icon name={assistantOpen ? "close" : "spark"} size={23} /><span>{assistantOpen ? "Затвори" : "Попитай MMC"}</span></button>
     {assistantOpen && <section className="assistant-panel" aria-label="MMC асистент"><div className="assistant-head"><div><strong>MMC помощник</strong><small>{marketplace && user ? "ИИ при свързана услуга · демо при липса на връзка" : "Демо насоки за обявите"}</small></div><button onClick={() => setAssistantOpen(false)} aria-label="Затвори"><Icon name="close" size={18} /></button></div><div className="assistant-messages" role="log" aria-live="polite">{chat.map((entry, index) => <div key={index} className={`assistant-message ${entry.role === "user" ? "from-user" : ""}`}>{entry.content}{entry.demo && <small>Демо отговор</small>}</div>)}{assistantBusy && <p>Подготвям отговор…</p>}</div><form className="assistant-input" onSubmit={askAssistant}><input aria-label="Въпрос към асистента" maxLength={500} value={assistantInput} onChange={(event) => setAssistantInput(event.target.value)} placeholder="Напр. Toyota до 22 000 €" /><button type="submit" disabled={assistantBusy || !assistantInput.trim()} aria-label="Изпрати въпроса"><Icon name="arrow" size={20} /></button></form></section>}
