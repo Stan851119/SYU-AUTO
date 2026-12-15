@@ -3,10 +3,16 @@ import { makeGuestSaleAccess } from "../_shared/guest-sale-token.ts";
 import { sanitizePhoto } from "../_shared/photo.ts";
 import type { GuestEditSnapshot } from "./edit.ts";
 import { guestIntake, InvalidGuestPhoto } from "./handler.ts";
-import { isGuestServiceOwner, isUuid, photoMime } from "./intake.ts";
+import { isGuestServiceOwner, isUuid, photoMime, trustedOrigins } from "./intake.ts";
 
 const verifyUrl = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const bucket = "car-photos";
+
+// The existing dedicated staging project must never accept production site origins.
+if (Deno.env.get("SUPABASE_URL") === "https://qsnhgnkcqgvgwxghuibi.supabase.co") {
+  trustedOrigins.clear();
+  trustedOrigins.add("https://syu-auto-git-fix-autoscore-guest-qa-20261215-stan851119.vercel.app");
+}
 
 Deno.serve(guestIntake(() => {
   const url = Deno.env.get("SUPABASE_URL");

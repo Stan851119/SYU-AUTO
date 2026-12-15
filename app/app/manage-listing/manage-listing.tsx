@@ -3,6 +3,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { parseGuestSaleToken } from "../../supabase/functions/_shared/guest-sale-token";
 import { preparePhoto } from "../../lib/prepare-photo";
+import { guestListingEndpoint } from "../../lib/guest-listing-endpoint";
 import { EvBatteryFields } from "../ev-battery-fields";
 import { batteryInputsFromColumns, electricFuel, emptyBatteryInputs, parseEvBattery, type BatteryInputs } from "../../supabase/functions/_shared/ev-battery";
 
@@ -14,7 +15,7 @@ type Mode = "loading" | "ready" | "confirm" | "busy" | "done" | "invalid" | "una
 
 function endpoint() {
   if (!projectUrl || !publicKey) throw new Error("Управлението временно не е достъпно.");
-  return `${projectUrl.replace(/\/$/, "")}/functions/v1/guest-listing`;
+  return guestListingEndpoint(projectUrl, process.env.NEXT_PUBLIC_GUEST_LISTING_FUNCTION);
 }
 
 function parseEditable(value: unknown): EditableListing | null {

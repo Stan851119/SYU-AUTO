@@ -14,3 +14,10 @@ test("self, duplicates, stale, future, mismatched and invalid samples excluded",
 });
 test("wide price dispersion fails closed", () => { assert.equal(calculateAutoScore(input,rows.map((r,i)=>({...r,price_eur:[1000,2000,10000,30000,50000][i]})),now),null); });
 test("invalid inputs rejected", () => { assert.equal(calculateAutoScore({...input,mileage:-1},rows,now),null); assert.equal(calculateAutoScore({...input,make:""},rows,now),null); });
+test("malformed provider rows are ignored, never used to invent a price", () => {
+  for (const bad of [null, {}, {...rows[4], make:null}, {...rows[4], updated_at:42}, {...rows[4], id:42}, {...rows[4], price_eur:"22000"}]) {
+    assert.equal(calculateAutoScore(input,[...rows.slice(0,4),bad],now),null);
+    assert.equal(calculateAutoScore(input,[...rows,bad],now).mid,20000);
+  }
+  assert.equal(calculateAutoScore(input,rows,NaN),null);
+});
