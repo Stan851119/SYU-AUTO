@@ -11,10 +11,13 @@ export function validInput(x: AutoScoreInput) {
     Number.isInteger(x.mileage) && x.mileage >= 0 && x.mileage <= 1_000_000;
 }
 export function calculateAutoScore(input: AutoScoreInput, rows: MarketComparable[], now = Date.now()): AutoScore | null {
-  if (!validInput(input)) return null;
+  if (!validInput(input) || !Array.isArray(rows) || !Number.isFinite(now) || Math.abs(now) > 8.64e15) return null;
   const seen = new Set<string>();
   const prices: number[] = [];
   for (const row of rows) {
+    // A malformed provider record must not crash or contribute a price.
+    if (!row || typeof row.id !== "string" || typeof row.updated_at !== "string" ||
+        ![row.make, row.model, row.fuel, row.gearbox].every(v => typeof v === "string")) continue;
     const updated = Date.parse(row.updated_at);
     if (!row.id || row.id === input.excludeId || !Number.isFinite(updated) || updated > now || now - updated > MAX_AGE_DAYS * 86400000 ||
       norm(row.make) !== norm(input.make) || norm(row.model) !== norm(input.model) ||

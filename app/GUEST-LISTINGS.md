@@ -30,3 +30,8 @@ The same private link lets a seller change the price, description and photos bef
 ## Electric vehicles
 
 The homepage EV shortcut uses the existing electric fuel filter with a shareable results link. An EV seller may optionally enter battery capacity, a reported state-of-health measurement with both its method and date, and a battery warranty end date. No values are inferred or pulled from the model name. Battery information remains under the same moderation rules and is labeled as seller-provided. Apply the additive battery migration before deploying the updated guest functions and frontend.
+
+## QA hardening (2026-12-15)
+Initial intake and private archive requests now have bounded body-read deadlines. Archiving checks the configured service owner's eligibility just like intake/edit. The guest form prevents overlapping submissions and retains the most recent private link if a subsequent submission fails. The in-memory lifecycle regression test covers pending creation with a photo, approval, editing with a replacement photo, re-approval with a version guard, and idempotent archiving. It is not a real database/Storage/Turnstile/browser test.
+
+Before merge, on an isolated staging Supabase project and authorized preview hostname, run the staging checks above, including the actual photo sanitizer, anonymous visibility, moderator authorization and stale-version rejection, edit and sale link, and a real-data AutoScore check. No production deployment or database changes are part of this PR.

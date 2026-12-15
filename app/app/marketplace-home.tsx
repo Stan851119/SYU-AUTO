@@ -207,6 +207,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
   const [user, setUser] = useState<User | null>(null);
   const [email, setEmail] = useState("");
   const [moderationEntry, setModerationEntry] = useState(false);
+  const guestSubmission = useRef(false);
   const [guestToken, setGuestToken] = useState<string | null>(null);
   const [guestChallengeVersion, setGuestChallengeVersion] = useState(0);
   const [guestPhoneConsent, setGuestPhoneConsent] = useState(false);
@@ -556,7 +557,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
 
   async function sendGuestListing(event: FormEvent) {
     event.preventDefault();
-    if (!guestPosting || !guestSupabase || !guestPublicKey || busy) return;
+    if (!guestPosting || !guestSupabase || !guestPublicKey || busy || guestSubmission.current) return;
     const validationError = validateListing(draftForm);
     if (validationError) { setListingError(validationError); return; }
     if (!guestToken) { setListingError("Завърши проверката за сигурност."); return; }
@@ -573,7 +574,8 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
     }
     const evBattery = parseEvBattery(draftForm.fuel, draftForm.battery);
     if (evBattery.error) { setListingError(evBattery.error); return; }
-    setBusy(true); setNotice(""); setListingError(""); setGuestSaleLink(""); setGuestSaleCopy("");
+    guestSubmission.current = true;
+    setBusy(true); setNotice(""); setListingError("");
     const form = new FormData();
     form.set("listing", JSON.stringify({
       make: draftForm.make, model: draftForm.model, year: Number(draftForm.year),
@@ -604,6 +606,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
         return;
       }
       resetListingForm();
+      setGuestSaleLink(""); setGuestSaleCopy("");
       if (parseGuestSaleToken(result?.saleToken)?.id === id) {
         const link = new URL("/manage-listing", window.location.origin);
         link.hash = result.saleToken;
@@ -614,6 +617,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
       setListingError(requested ? "Не успяхме да потвърдим получаването. Свържи се с нас, преди да изпращаш отново."
         : error instanceof Error ? error.message : "Не успяхме да подготвим снимките.");
     } finally {
+      guestSubmission.current = false;
       setGuestToken(null); setGuestChallengeVersion(version => version + 1); setBusy(false);
     }
   }
