@@ -9,6 +9,7 @@ import { fetchAutoScore } from "../lib/autoscore-source";
 import { cityCoordinates, distanceBetweenCitiesKm } from "../lib/locations";
 import { validateListing } from "../lib/listing-validation";
 import { preparePhoto } from "../lib/prepare-photo";
+import { guestListingEndpoint } from "../lib/guest-listing-endpoint";
 import { parseContactEmail, sellerEmailHref } from "../supabase/functions/_shared/contact-email";
 import { parseGuestSaleToken } from "../supabase/functions/_shared/guest-sale-token";
 import { GuestChallenge } from "./guest-challenge";
@@ -594,7 +595,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
         form.append("photo", photo, `car-${index + 1}.jpg`);
       }
       requested = true;
-      const response = await fetch(`${guestSupabase.replace(/\/$/, "")}/functions/v1/guest-listing`, {
+      const response = await fetch(guestListingEndpoint(guestSupabase, process.env.NEXT_PUBLIC_GUEST_LISTING_FUNCTION), {
         method: "POST", headers: { apikey: guestPublicKey, "x-turnstile-token": guestToken },
         body: form, signal: AbortSignal.timeout(90_000),
       });
