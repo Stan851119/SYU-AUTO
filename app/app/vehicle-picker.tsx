@@ -15,6 +15,7 @@ export function VehiclePicker({rows,value,apply,single,counts}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const list=useRef<HTMLDivElement>(null);
   const [draft,setDraft]=useState<Vehicle[]>([]);
+  const [allMakes,setAllMakes]=useState(false);
   const [active,setActive]=useState("");
   const [query,setQuery]=useState("");
   const current=rows.find(row=>row.name===active);
@@ -25,7 +26,12 @@ export function VehiclePicker({rows,value,apply,single,counts}:Props){
     setQuery(search);
     list.current?.scrollTo(0,0);
   }
+  function showMakes(all:boolean){
+    setAllMakes(all);
+    page("");
+  }
   function open(){
+    setAllMakes(false);
     setDraft(value);
     page("");
     dialog.current?.showModal();
@@ -60,7 +66,7 @@ export function VehiclePicker({rows,value,apply,single,counts}:Props){
     </button>
     <dialog ref={dialog} aria-label="Марка и модел" className="vp-modal">
       <div className="vp-shell">
-        <div className="vp-head"><button type="button" aria-label="Назад" onClick={()=>active?page(""):dialog.current?.close()}>‹</button>{active||"Марка и модел"}</div>
+        <div className="vp-head"><button type="button" aria-label="Назад" onClick={()=>active?page(""):allMakes?showMakes(false):dialog.current?.close()}>‹</button>{active||(allMakes?"Всички марки · A–Z":"Марка и модел")}</div>
         <input type="search" aria-label="Търсене в каталога" placeholder={active?"Търси модел":"Търси марка или модел"} value={query}
           onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();}}
           onChange={e=>{setQuery(e.target.value);list.current?.scrollTo(0,0);}}/>
@@ -71,14 +77,14 @@ export function VehiclePicker({rows,value,apply,single,counts}:Props){
             {!models.length&&<p>Няма намерен модел.{single?" Въведи го ръчно във формуляра.":""}</p>}
             {single&&<button type="button" className="vp-row" onClick={()=>{apply([{make:active,model:""}]);dialog.current?.close();}}>Въведи друг модел ръчно ›</button>}
           </> : <>
-            {!single&&<button type="button" className="vp-row" aria-pressed={!draft.length} onClick={()=>{setDraft([]);page("");}}>Всички марки</button>}
-            {!q&&<><h3>Най-популярни</h3>{popular.map(name=>rows.find(r=>r.name===name)).filter(Boolean).map(makeRow)}<h3>Всички марки · A–Z</h3></>}
+            {!allMakes&&<button type="button" className="vp-row" onClick={()=>showMakes(true)}>Всички марки <small aria-hidden>›</small></button>}
+            {!allMakes&&!q&&<><h3>Най-популярни</h3>{popular.map(name=>rows.find(r=>r.name===name)).filter(Boolean).map(makeRow)}<h3>Всички марки · A–Z</h3></>}
             {visible.map(makeRow)}
             {!visible.length&&<p>Няма намерена марка или модел.</p>}
           </>}
         </div>
         <div className="vp-actions">
-          {draft.length>0&&<div>{draft.map((v,i)=><button type="button" key={i} onClick={()=>setDraft(draft.filter((_,j)=>i!==j))}>{title(v)} ×</button>)}</div>}
+          {draft.length>0&&<div>{!single&&<button type="button" onClick={()=>setDraft([])}>Изчисти избора</button>}{draft.map((v,i)=><button type="button" key={i} onClick={()=>setDraft(draft.filter((_,j)=>i!==j))}>{title(v)} ×</button>)}</div>}
           <button type="button" onClick={()=>dialog.current?.close()}>Отказ</button>
           <button type="button" disabled={single&&(!draft[0]?.model||!!active&&brand(active)!==brand(draft[0].make))} onClick={()=>{apply(draft);dialog.current?.close();}}>Потвърди</button>
         </div>
