@@ -3,7 +3,7 @@ const filterKeys = [
   "mileageMin", "mileageMax", "originCity", "radiusKm", "gearbox", "emissionClass",
 ] as const;
 
-export type SearchFilters = Record<typeof filterKeys[number], string>;
+export type SearchFilters = Record<typeof filterKeys[number], string> & { vehicles?: { make:string; model:string }[] };
 export const SAVED_SEARCHES_STORAGE_KEY = "mmcauto.saved-searches.v1";
 export const MAX_SAVED_SEARCHES = 10;
 const MAX_STORED_LENGTH = 32_000;
@@ -46,6 +46,15 @@ export function normalizeSearchFilters(value: unknown): SearchFilters | null {
       filters[key] = field;
     }
   }
+  if (value.vehicles !== undefined) {
+    if (!Array.isArray(value.vehicles) || value.vehicles.length > 30) return null;
+    for (const pair of value.vehicles) {
+      if (!isRecord(pair) || typeof pair.make !== "string" || typeof pair.model !== "string" ||
+          !pair.make.trim() || pair.make.length > 80 || pair.model.length > 80 ||
+          /[\u0000-\u001f\u007f]/.test(pair.make + pair.model)) return null;
+      (filters.vehicles ??= []).push({make:pair.make.trim(),model:pair.model.trim()});
+    }
+  }
   // Coordinates use object keys; don't allow inherited names through local storage.
   if ((filters.originCity && Object.prototype.hasOwnProperty.call(Object.prototype, filters.originCity)) ||
       (filters.radiusKm && !filters.originCity)) return null;
@@ -56,11 +65,11 @@ export function normalizeSearchFilters(value: unknown): SearchFilters | null {
 }
 
 function hasCriteria(filters: SearchFilters): boolean {
-  return filterKeys.some((key) => Boolean(filters[key]));
+  return !!filters.vehicles?.length || filterKeys.some((key) => Boolean(filters[key]));
 }
 
 export function searchFilterKey(filters: SearchFilters): string {
-  return JSON.stringify(filterKeys.map((key) => key === "model" ? filters[key].toLocaleLowerCase("bg") : filters[key]));
+  return JSON.stringify(filters.vehicles || []) + JSON.stringify(filterKeys.map((key) => key === "model" ? filters[key].toLocaleLowerCase("bg") : filters[key]));
 }
 
 export function readSavedSearches(raw: string | null): SearchFilters[] {
@@ -96,7 +105,7 @@ export function addSavedSearch(searches: SearchFilters[], value: unknown):
   if (!hasCriteria(criteria)) return { status: "empty" };
   const key = searchFilterKey(criteria);
   if (searches.some((search) => searchFilterKey(search) === key)) return { status: "duplicate" };
-  if (searches.length >= MAX_SAVED_SEARCHES) return { status: "limit" };
+  if (encodeSavedSearches([criteria,...searches]).length > MAX_STORED_LENGTH || searches.length >= MAX_SAVED_SEARCHES) return { status: "limit" };
   return { status: "saved", searches: [criteria, ...searches] };
 }
 
@@ -116,7 +125,7 @@ export function describeSavedSearch(filters: SearchFilters): { title: string; de
   const years = range(filters.year, filters.yearMax, "", (year) => year);
   const nearby = filters.originCity ? (filters.radiusKm ? `до ${filters.radiusKm} км от ${filters.originCity}` : `отправен град: ${filters.originCity}`) : "";
   return {
-    title: [filters.make, filters.model].filter(Boolean).join(" ") || "Всички марки",
+    title: filters.vehicles?.map(v=>[v.make,v.model].filter(Boolean).join(" ")).join(", ") || [filters.make, filters.model].filter(Boolean).join(" ") || "Всички марки",
     details: [
       filters.fuel, filters.body, filters.gearbox, filters.emissionClass, filters.city, nearby,
       range(filters.min, filters.max, " €"), years ? `${years} г.` : "",

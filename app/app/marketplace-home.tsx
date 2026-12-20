@@ -1,5 +1,6 @@
 "use client";
-
+import { VehiclePicker } from "./vehicle-picker";
+import { catalog, brand, fits, type Vehicle } from "../lib/vehicles";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { loadActiveListing, loadActiveListings, loadListingInquiries, loadMyListings, loadPendingListings, loadPublicListingEmail, marketplace, type InquiryRow, type ListingRow } from "../lib/marketplace";
@@ -43,7 +44,7 @@ type Car = Partial<BatteryColumns> & {
 };
 
 type View = "home" | "results" | "detail" | "favorites" | "post" | "valuation" | "compare";
-type Filters = { make: string; model: string; min: string; max: string; fuel: string; city: string; body: string; year: string; yearMax: string; mileageMin: string; mileageMax: string; originCity: string; radiusKm: string; gearbox: string; emissionClass: string };
+type Filters = { vehicles?: Vehicle[]; make: string; model: string; min: string; max: string; fuel: string; city: string; body: string; year: string; yearMax: string; mileageMin: string; mileageMax: string; originCity: string; radiusKm: string; gearbox: string; emissionClass: string };
 
 const initialFilters: Filters = { make: "", model: "", min: "", max: "", fuel: "", city: "", body: "", year: "", yearMax: "", mileageMin: "", mileageMax: "", originCity: "", radiusKm: "", gearbox: "", emissionClass: "" };
 const emissionClasses = ["Euro 1", "Euro 2", "Euro 3", "Euro 4", "Euro 5", "Euro 6"];
@@ -237,6 +238,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
   ]);
   const [sort, setSort] = useState("newest");
   useEffect(() => { if (!filters.originCity && sort === "distanceAsc") setSort("newest"); }, [filters.originCity, sort]);
+  const [browseMakes, setBrowseMakes] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notice, setNotice] = useState("");
   const [draftForm, setDraftForm] = useState({ make: "", model: "", year: "", mileage: "", price: "", fuel: "Бензин", gearbox: "Ръчна", emissionClass: "", co2GKm: "", city: "", body: "Седан", details: "", contactPhone: "", contactEmail: "", battery: { ...emptyBatteryInputs } });
@@ -354,8 +356,10 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
   }, [selectedId, view]);
 
   const cars = useMemo(() => marketplace ? liveCars : [...drafts, ...demoCars], [liveCars, drafts]);
+  const inventory = useMemo(() => catalog(cars.filter(c=>!c.draft && !c.pending)), [cars]);
   const matches = useMemo(() => cars.filter((car) =>
-    (!filters.make || car.make === filters.make) &&
+    (!filters.vehicles?.length || filters.vehicles.some(v=>fits(car,v))) &&
+    (!filters.make || brand(car.make) === brand(filters.make)) &&
     (!filters.model || car.model.toLocaleLowerCase("bg").includes(filters.model.toLocaleLowerCase("bg"))) &&
     (!filters.min || car.price >= Number(filters.min)) &&
     (!filters.max || car.price <= Number(filters.max)) &&
@@ -857,6 +861,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
           <button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}>Начало</button>
           <button className={view === "results" ? "active" : ""} onClick={() => { setFilters(initialFilters); navigate("results", selectedId, ""); }}>Обяви</button>
           <button onClick={() => { navigate("home"); setTimeout(() => document.getElementById("search")?.scrollIntoView({ behavior: "smooth" }), 50); }}>Търсене</button>
+          <button className="mobile-saved-searches" aria-haspopup="dialog" onClick={()=>{setMobileMenu(false);setBrowseMakes(true);}}>Всички марки</button>
           <button className="mobile-saved-searches" onClick={() => {
             navigate("results");
             requestAnimationFrame(() => { const panel = document.getElementById("saved-searches-panel"); panel?.focus({ preventScroll: true }); panel?.scrollIntoView({ block: "start" }); });
@@ -877,6 +882,12 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
         </div>
       </div>
     </header>
+    {browseMakes && <VehiclePicker rows={inventory} counts={!!marketplace} onDismiss={()=>setBrowseMakes(false)}
+      value={filters.vehicles ?? (filters.make || filters.model ? [{make:filters.make,model:filters.model}] : [])}
+      apply={vehicles=>{
+        setFilters(old=>({...old,make:"",model:"",vehicles}));
+        navigate("results");
+      }} />}
 
     {view === "home" && <>
       <section className="hero"><div className="hero-overlay"><div className="hero-content page-width">
@@ -937,8 +948,10 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
       <section className="sell-process" aria-labelledby="sell-process-title"><div className="sell-section-heading"><span className="section-kicker">КАК РАБОТИ</span><h2 id="sell-process-title">Три стъпки към твоята обява</h2></div><ol className="sell-steps"><li><span className="sell-step-number">01</span><Icon name="car" size={25} /><h3>Разкажи за колата</h3><p>Марка, модел, година и пробег. Започни с най-важното.</p></li><li><span className="sell-step-number">02</span><Icon name="tag" size={25} /><h3>Виж ценовия ориентир</h3><p>Диапазон от сходни обяви, когато има достатъчно данни.</p></li><li><span className="sell-step-number">03</span><Icon name="plus" size={25} /><h3>Подготви обявата</h3><p>Добави снимки и описание. Изпрати я за преглед.</p></li></ol></section>
       <section id="valuation-details" className="sell-details" aria-labelledby="valuation-details-title"><div className="sell-section-heading"><span className="section-kicker">ДА ЗАПОЧВАМЕ</span><h2 id="valuation-details-title">Кой автомобил продаваш?</h2><p>Попълни данните ръчно, за да потърсим сходни обяви.</p></div>
       <div className="valuation-layout"><form className="post-form valuation-form" onSubmit={valueCar}><div className="sell-form-heading"><span>01 / ДАННИ ЗА АВТОМОБИЛА</span><Icon name="car" size={22} /></div><div className="form-grid">
-        <label>Марка<input required list="valuation-makes" value={valuationForm.make} onChange={(event) => { setValuationForm({ ...valuationForm, make: event.target.value, model: "" }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Toyota" /><datalist id="valuation-makes">{makes.map((make) => <option key={make} value={make} />)}</datalist></label>
-        <label>Модел<input required list="valuation-models" value={valuationForm.model} onChange={(event) => { setValuationForm({ ...valuationForm, model: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Corolla" /><datalist id="valuation-models">{[...new Set(cars.filter((car) => car.make.toLocaleLowerCase("bg") === valuationForm.make.toLocaleLowerCase("bg")).map((car) => car.model))].map((model) => <option key={model} value={model} />)}</datalist></label>
+        <VehiclePicker rows={inventory} single value={valuationForm.make ? [valuationForm] : []}
+          apply={([v])=>{setValuationForm({...valuationForm,make:v.make,model:v.model}); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null);}} />
+        <label>Марка<input required list="valuation-makes" value={valuationForm.make} onChange={(event) => { setValuationForm({ ...valuationForm, make: event.target.value, model: "" }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Toyota" /><datalist id="valuation-makes">{inventory.map(({name:make}) => <option key={make} value={make} />)}</datalist></label>
+        <label>Модел<input required list="valuation-models" value={valuationForm.model} onChange={(event) => { setValuationForm({ ...valuationForm, model: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. Corolla" /><datalist id="valuation-models">{inventory.find(row=>brand(row.name)===brand(valuationForm.make))?.models.map(({name:model}) => <option key={model} value={model} />)}</datalist></label>
         <label>Година<input required type="number" min="1980" max={new Date().getFullYear() + 1} value={valuationForm.year} onChange={(event) => { setValuationForm({ ...valuationForm, year: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. 2020" /></label>
         <label>Пробег (км)<input required type="number" min="0" max="1000000" value={valuationForm.mileage} onChange={(event) => { setValuationForm({ ...valuationForm, mileage: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }} placeholder="Напр. 85000" /></label>
         <label>Гориво<select required value={valuationForm.fuel} onChange={(event) => { setValuationForm({ ...valuationForm, fuel: event.target.value }); ++valuationRequest.current; setValuationBusy(false); setValuationError(false); setValuationSubmitted(false); setValuation(null); }}><option value="">Избери гориво</option>{["Бензин", "Дизел", "Хибрид", "Електрически"].map((fuel) => <option key={fuel}>{fuel}</option>)}</select></label>
@@ -983,6 +996,8 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
         {guestSaleCopy && <p role="status">{guestSaleCopy}</p>}
       </section>}
       {(!marketplace || user || guestPosting) && <form id="listing-editor" className="post-form listing-editor" onSubmit={guestPosting ? sendGuestListing : marketplace ? saveLiveListing : saveDraft}><div className="editor-heading"><h2>{editingListing ? `Редактирай ${editingListing.make} ${editingListing.model}` : guestPosting ? "Нова обява без регистрация" : "Нова обява"}</h2>{editingListing && <button type="button" className="text-link" disabled={busy} onClick={() => { resetListingForm(); setListingError(""); setNotice(""); }}>Откажи редакцията</button>}</div>{editingListing && <p className="form-note">След запис обявата ще чака повторно одобрение. Дотогава няма да се вижда публично.</p>}<fieldset className="listing-fields" disabled={busy}><div className="form-grid">
+      <VehiclePicker rows={inventory} single value={draftForm.make ? [draftForm] : []}
+        apply={([v])=>setDraftForm({...draftForm,make:v.make,model:v.model})} />
       {([ ["make", "Марка", "Напр. Volkswagen"], ["model", "Модел", "Напр. Golf"], ["year", "Година", "Напр. 2020"], ["mileage", "Пробег (км)", "Напр. 85000"], ["price", "Цена (€)", "Напр. 15900"], ["city", "Град", "Напр. Бургас"] ] as const).map(([key, label, placeholder]) => <label key={key}>{label}<input required type={["year", "mileage", "price"].includes(key) ? "number" : "text"} min="0" placeholder={placeholder} value={draftForm[key]} onChange={(e) => setDraftForm({ ...draftForm, [key]: e.target.value })} /></label>)}
       {([ ["fuel", "Гориво", ["Бензин", "Дизел", "Хибрид", "Електрически"]], ["gearbox", "Скоростна кутия", ["Ръчна", "Автоматична"]], ["body", "Купе", categories] ] as const).map(([key, label, options]) => <label key={key}>{label}<select value={draftForm[key]} onChange={(e) => setDraftForm({ ...draftForm, [key]: e.target.value, ...(key === "fuel" ? { emissionClass: "", co2GKm: "", battery: { ...emptyBatteryInputs } } : {}) })}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>)}
       <label>Екологична категория<select disabled={draftForm.fuel === "Електрически"} value={draftForm.fuel === "Електрически" ? zeroEmissions : draftForm.emissionClass} onChange={(e) => setDraftForm({ ...draftForm, emissionClass: e.target.value })}><option value="">Не е посочена</option>{draftForm.fuel === "Електрически" && <option>{zeroEmissions}</option>}{emissionClasses.map((value) => <option key={value}>{value}</option>)}</select></label>
@@ -1011,8 +1026,10 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
 
   function SearchForm() {
     return <><form className="search-panel" onSubmit={runSearch}><div className="search-fields">
-      <label>Марка<select value={filters.make} onChange={(e) => updateFilter("make", e.target.value)}><option value="">Всички марки</option>{makes.map((make) => <option key={make}>{make}</option>)}</select></label>
-      <label>Модел<input value={filters.model} onChange={(e) => updateFilter("model", e.target.value)} placeholder="Всички модели" /></label>
+      <VehiclePicker rows={inventory} counts={!!marketplace}
+        value={filters.vehicles ?? (filters.make || filters.model ? [{make:filters.make,model:filters.model}] : [])}
+        apply={vehicles=>setFilters(old=>({...old,make:"",model:"",vehicles}))} />
+
       <label>Цена от<input type="number" min="0" value={filters.min} onChange={(e) => updateFilter("min", e.target.value)} placeholder="Мин. €" /></label>
       <label>Цена до<input type="number" min="0" value={filters.max} onChange={(e) => updateFilter("max", e.target.value)} placeholder="Макс. €" /></label>
       <label>Гориво<select value={filters.fuel} onChange={(e) => updateFilter("fuel", e.target.value)}><option value="">Всички</option>{["Бензин", "Дизел", "Хибрид", "Електрически"].map((fuel) => <option key={fuel}>{fuel}</option>)}</select></label>
