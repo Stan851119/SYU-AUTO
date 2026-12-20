@@ -30,7 +30,7 @@ export async function makeGuestSaleAccess(secret: string, ownerId: string) {
   };
 }
 
-export async function readGuestSaleToken(request: Request) {
+export async function readGuestSaleToken(request: Request, timeoutMs = 5000) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")) return null;
   const maxBytes = 512;
   const declared = request.headers.get("content-length");
@@ -38,17 +38,19 @@ export async function readGuestSaleToken(request: Request) {
   const reader = request.body?.getReader();
   if (!reader) return null;
   const buffer = new Uint8Array(maxBytes);
-  let length = 0;
+  let length = 0, timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; void reader.cancel().catch(() => undefined); }, timeoutMs);
   try {
     while (true) {
       const { done, value } = await reader.read();
+      if (timedOut) return null;
       if (done) break;
       if (length + value.byteLength > maxBytes) { void reader.cancel().catch(() => undefined); return null; }
       buffer.set(value, length);
       length += value.byteLength;
     }
   } catch { return null; }
-  finally { reader.releaseLock(); }
+  finally { clearTimeout(timer); reader.releaseLock(); }
   try {
     const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)));
     return data && typeof data === "object" && Object.keys(data).length === 1 && parseGuestSaleToken(data.token) ? data.token as string : null;

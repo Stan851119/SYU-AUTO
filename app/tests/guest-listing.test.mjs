@@ -217,3 +217,71 @@ test("a failed submission and a failed archive never claim success or disclose a
   assert.equal(failed.status, 503);
   assert.equal(Object.hasOwn(await failed.json(), "saleToken"), false);
 });
+
+test("sale request fails closed when configured service owner is no longer safe", async () => {
+  const id = "21a02186-5879-4bf7-b6ec-b39473abbda9";
+  const token = await (await saleAccess).issue(id);
+  const current = fixture({ async validateOwner() { return false; } });
+  assert.equal((await current.handler(saleRequest({ token }))).status, 503);
+  assert.ok(!current.calls.some(([label]) => label === "archived"));
+});
+
+test("incomplete sale and upload streams are cancelled on deadline", async () => {
+  const { readGuestSaleToken } = await import("../supabase/functions/_shared/guest-sale-token.ts");
+  function incomplete(contentType) {
+    let cancelled = false;
+    const body = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([123])); }, cancel() { cancelled = true; } });
+    return { request: new Request("https://example.test", { method:"POST", headers:{"content-type":contentType}, body, duplex:"half" }), cancelled:() => cancelled };
+  }
+  const sale = incomplete("application/json");
+  assert.equal(await readGuestSaleToken(sale.request,10),null);
+  assert.equal(sale.cancelled(),true);
+  const upload = incomplete("multipart/form-data; boundary=fixture");
+  assert.equal(await boundedMultipart(upload.request,10),null);
+  assert.equal(upload.cancelled(),true);
+});
+
+test("guest lifecycle through pending, approval, revised pending and archived (in-memory backend)", async () => {
+  let row, revision = 0;
+  const version = () => new Date(Date.UTC(2026,11,15,12,0,revision++)).toISOString();
+  const storage = new Map();
+  const { handler } = fixture({
+    async writePhoto(path, file) { storage.set(path,file); },
+    async removePhotos(paths) { for (const path of paths) storage.delete(path); },
+    async insertPending(next) { row = {...next, updated_at:version()}; },
+    async markListingSold(id) { if (row.id === id) row = {...row,status:"archived",updated_at:version()}; },
+    edit: {
+      async load(id) { return row?.id === id && row.status !== "archived" ? {...row} : null; },
+      async update(id, old, next) {
+        if (row.id !== id || row.updated_at !== old.updated_at || row.status !== old.status) return null;
+        row = {...row,...next,updated_at:version()}; return row.updated_at;
+      },
+      async photo(path) { return storage.get(path) ?? null; },
+    }
+  });
+  // This simulates the version guard used by the moderator; database/RLS must be tested separately.
+  function moderate(reviewedVersion) {
+    if (row.status !== "pending" || row.updated_at !== reviewedVersion) return false;
+    row = {...row,status:"active",updated_at:version()}; return true;
+  }
+  const visible = () => row.status === "active";
+  const created = await handler(request(input,[photo()]));
+  assert.equal(created.status,201);
+  const {id,saleToken} = await created.json();
+  assert.equal(row.id,id); assert.equal(storage.size,1); assert.equal(visible(),false);
+  assert.equal(moderate(row.updated_at),true); assert.equal(visible(),true);
+  const oldVersion = row.updated_at;
+  const form = new FormData();
+  form.set("listing",JSON.stringify({price:17000,description:"Updated fixture",version:oldVersion,keep:[]}));
+  form.append("photo",photo());
+  const edited = await handler(new Request("https://example.test/functions/v1/guest-listing",{
+    method:"PUT", headers:{origin,"x-guest-edit-token":saleToken},body:form
+  }));
+  assert.equal(edited.status,200); assert.equal(row.status,"pending"); assert.equal(visible(),false);
+  assert.equal(row.price_eur,17000); assert.equal(storage.size,1);
+  assert.equal(moderate(oldVersion),false);
+  assert.equal(moderate(row.updated_at),true); assert.equal(visible(),true);
+  assert.equal((await handler(saleRequest({token:saleToken}))).status,200);
+  assert.equal(row.status,"archived"); assert.equal(visible(),false); assert.equal(storage.size,1);
+  assert.equal((await handler(saleRequest({token:saleToken}))).status,200);
+});

@@ -44,6 +44,7 @@ export function guestIntake(backendForRequest: () => GuestListingBackend | null)
       try {
         const listingId = await backend.verifySaleToken(saleToken);
         if (!listingId || !isUuid(listingId)) return invalid();
+        if (!await backend.validateOwner()) return unavailable();
         // Return a generic, idempotent result. Never return listing or seller data.
         await backend.markListingSold(listingId);
         return respond(200, { status: "archived" });
