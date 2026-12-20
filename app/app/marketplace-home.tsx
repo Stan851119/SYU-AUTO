@@ -240,6 +240,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
   ]);
   const [sort, setSort] = useState("newest");
   useEffect(() => { if (!filters.originCity && sort === "distanceAsc") setSort("newest"); }, [filters.originCity, sort]);
+  const [browseMakes, setBrowseMakes] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notice, setNotice] = useState("");
   const [draftForm, setDraftForm] = useState({ make: "", model: "", year: "", mileage: "", price: "", fuel: "Бензин", gearbox: "Ръчна", emissionClass: "", co2GKm: "", city: "", body: "Седан", details: "", contactPhone: "", contactEmail: "", battery: { ...emptyBatteryInputs } });
@@ -865,6 +866,7 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
           <button className={view === "home" ? "active" : ""} onClick={() => navigate("home")}>Начало</button>
           <button className={view === "results" ? "active" : ""} onClick={() => { setFilters(initialFilters); navigate("results", selectedId, ""); }}>Обяви</button>
           <button onClick={() => { navigate("home"); setTimeout(() => document.getElementById("search")?.scrollIntoView({ behavior: "smooth" }), 50); }}>Търсене</button>
+          <button className="mobile-saved-searches" aria-haspopup="dialog" onClick={()=>{setMobileMenu(false);setBrowseMakes(true);}}>Всички марки</button>
           <button className="mobile-saved-searches" onClick={() => {
             navigate("results");
             requestAnimationFrame(() => { const panel = document.getElementById("saved-searches-panel"); panel?.focus({ preventScroll: true }); panel?.scrollIntoView({ block: "start" }); });
@@ -885,6 +887,12 @@ export default function Home({ initialView = "home" }: { initialView?: View } = 
         </div>
       </div>
     </header>
+    {browseMakes && <VehiclePicker rows={inventory} counts={!!marketplace} onDismiss={()=>setBrowseMakes(false)}
+      value={filters.vehicles ?? (filters.make || filters.model ? [{make:filters.make,model:filters.model}] : [])}
+      apply={vehicles=>{
+        setFilters(old=>({...old,make:"",model:"",vehicles}));
+        navigate("results");
+      }} />}
 
     {view === "home" && <>
       <section className="hero"><div className="hero-overlay"><div className="hero-content page-width">

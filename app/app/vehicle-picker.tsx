@@ -1,5 +1,5 @@
 "use client";
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {brand,key,fits,popular,type Vehicle,type catalog} from "../lib/vehicles";
 import "./vehicle-picker.css";
 
@@ -9,13 +9,18 @@ type Props = {
   apply: (next:Vehicle[])=>void;
   single?: boolean;
   counts?: boolean;
+  onDismiss?: ()=>void;
 };
 
-export function VehiclePicker({rows,value,apply,single,counts}:Props){
+export function VehiclePicker({rows,value,apply,single,counts,onDismiss}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const list=useRef<HTMLDivElement>(null);
-  const [draft,setDraft]=useState<Vehicle[]>([]);
-  const [allMakes,setAllMakes]=useState(false);
+  const [draft,setDraft]=useState<Vehicle[]>(onDismiss ? value : []);
+  const [allMakes,setAllMakes]=useState(!!onDismiss);
+  const standalone=!!onDismiss;
+  useEffect(()=>{
+    if(standalone && !dialog.current?.open) dialog.current?.showModal();
+  },[standalone]);
   const [active,setActive]=useState("");
   const [query,setQuery]=useState("");
   const current=rows.find(row=>row.name===active);
@@ -61,10 +66,10 @@ export function VehiclePicker({rows,value,apply,single,counts}:Props){
     </button>;
   }
   return <div className="vp">
-    <button className="vp-open" type="button" aria-haspopup="dialog" onClick={open}>
+    {!standalone && <button className="vp-open" type="button" aria-haspopup="dialog" onClick={open}>
       {single?"Избери марка и модел":value.map(title).join(", ")||"Марка и модел"} <span>›</span>
-    </button>
-    <dialog ref={dialog} aria-label="Марка и модел" className="vp-modal">
+    </button>}
+    <dialog onClose={onDismiss} ref={dialog} aria-label="Марка и модел" className="vp-modal">
       <div className="vp-shell">
         <div className="vp-head"><button type="button" aria-label="Назад" onClick={()=>active?page(""):allMakes?showMakes(false):dialog.current?.close()}>‹</button>{active||(allMakes?"Всички марки · A–Z":"Марка и модел")}</div>
         <input type="search" aria-label="Търсене в каталога" placeholder={active?"Търси модел":"Търси марка или модел"} value={query}

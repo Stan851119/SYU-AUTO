@@ -23,3 +23,5 @@ dialog.vp-modal{margin:auto;padding:0;border:0;border-radius:18px;width:min(540p
 .vp-actions>button:last-child{background:#c61425;color:white}
 .vp-actions button:disabled{opacity:.5}
 @media(max-width:600px){dialog.vp-modal{height:100dvh;border-radius:0}.vp{grid-column:1/-1}}
+
+@media(max-width:1000px){.main-nav.open{max-height:calc(100dvh - 68px);overflow-y:auto;overscroll-behavior:contain}}
